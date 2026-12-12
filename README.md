@@ -37,6 +37,18 @@ Download the [sample walkthrough](https://github.com/DapperMickie/framecue/relea
 
 In **Settings** you can change the shortcut, toggle mini controls and choose whether closing the window keeps the app running in the tray or menu bar. Use **Quit Framecue** there to release the shortcut. Close-to-tray defaults on for Windows and macOS when a tray is available. If you prefer launching directly into the tray, pass `--background` to a packaged executable. Framecue never starts recording on launch.
 
+## Compare windows in one recording
+
+The 0.1.3 desktop code starts in **Basic** mode. To show a phone emulator next to a browser, choose **Advanced → Set up scenes** in Studio.
+
+1. Select the emulator first and the browser second. Framecue suggests a scene for each window and a third **Side by side** scene. On systems with a portal picker, add window slots and choose the matching windows in order when capture starts.
+2. Select the scene to start on, choose **Cut**, **Fade** or **Slide**, then **Apply scenes**. Preview the layout before recording. You can also customize scenes with **Stacked**, **Inset** or **Grid** layouts. Every selected window must appear in at least one scene.
+3. During recording, use the scene buttons or **Ctrl + Shift + 1** through **9** for the first nine scenes. **Ctrl + Shift + Page Up** and **Page Down** with the same modifiers step through the full list. Use the buttons if another app has claimed a shortcut. Changing scenes clears drawings for subsequent frames.
+
+Framecue records a single 16:9 video. Side by side gives a portrait window less width than a landscape window while keeping both visible. All selected windows stay live, so keep them open and unminimized. There is no fixed window count limit. Performance depends on your machine, resolution and frame rate. Framecue remembers the layout after a restart and asks you to assign the windows again.
+
+To let a local T3 agent record a silent walkthrough, switch scenes and mark the video, see [Agent control](docs/agent.md). This is optional and off at every launch.
+
 ## Draw while recording
 
 In the 0.1.2 desktop build, press **Ctrl + Shift + F9** during a take, or click the pencil in the mini controls or **Draw** in Studio. If F9 is already your recording combination, use **Ctrl + Shift + F10** to draw. The tray also has a drawing command during a take.
@@ -52,7 +64,7 @@ In the 0.1.2 desktop build, press **Ctrl + Shift + F9** during a take, or click 
 | **H** | Hide or show the tools. Right-click also brings them back. |
 | **Esc** / **Done** | Keep the marks in place and return to your app. Reopen Draw to make changes. |
 
-Pick a color and size before drawing or typing. Drag the handle to move the toolbar. On a directly selected display you draw on the desktop itself, so visible tools can appear in the video. Press **H** for an unobstructed view. On a single window or a portal capture you draw on the live preview. If recording an entire desktop through a portal, keep the preview on a separate display to avoid capturing it.
+Pick a color and size before drawing or typing. Drag the handle to move the toolbar. On a directly selected display you draw on the desktop itself, so visible tools can appear in the video. Press **H** for an unobstructed view. For windows, scenes and portal captures you draw on the live preview. If recording an entire desktop through a portal, keep the preview on a separate display to avoid capturing it.
 
 The marks become part of the recorded video and live clips as you work. Clearing affects future frames only. Marks stay in the same part of the frame as you scroll and reset for each new recording.
 

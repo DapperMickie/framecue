@@ -1,12 +1,15 @@
 import type { CaptureBridge, CaptureOptions, CapturePreview } from '../../shared/types'
 import { withDeadline } from './chunk-writer'
 import { supportsInkVideo } from './ink-video'
+import { sceneVideo } from './scene-video'
+import { validateScenePlan } from '../../shared/scenes'
 
 import { readMix, type AudioMix } from '../../shared/audio'
 import { connectAudio, type AudioInput, type AppLevels } from './audio-graph'
 export type { AudioInput } from './audio-graph'
 
 export interface LiveInputs {
+  switchScene?: ReturnType<typeof sceneVideo>['switchScene']
   preview: CapturePreview
   recording: MediaStream
   audioStatus: () => Pick<CapturePreview, AudioInput>
@@ -112,31 +115,58 @@ export async function openInputs(
   signal: AbortSignal,
   onEnded: () => void,
   onWarning: (message: string, key?: AudioInput) => void,
+  onError: (error: Error) => void,
 ): Promise<LiveInputs> {
   const devices = navigator.mediaDevices
   if (!devices?.getDisplayMedia) throw new Error('Screen recording is unavailable in this environment.')
   const mix = readMix(options.mix)
   const apps = options.systemAudio && mix.mode === 'apps'
   const loopback = options.systemAudio && !apps
-  // Selected-app mode must never ask Chromium for the entire desktop mix.
-  const drawing = await bridge.selectSource(options.sourceId, loopback)
-  signal.throwIfAborted()
-
-  // The native track owns source lifetime, including for annotated windows.
-  const display = await acquire(
-    devices.getDisplayMedia({
-      video: {
-        frameRate: { ideal: options.fps, max: options.fps },
-        ...(options.maxHeight > 0 && { height: { max: options.maxHeight } }),
+  const { plan } = options
+  if (plan) validateScenePlan(plan)
+  const ids = plan ? plan.sources.map((source) => source.id) : [options.sourceId]
+  const key = plan && crypto.randomUUID()
+  const tracks: MediaStreamTrack[] = []
+  let drawing: CapturePreview['drawing']
+  let primary: MediaStream | undefined
+  // Electron consumes one pending grant per display request. Open in order
+  // and collect the system mix once, independently of the visible scene.
+  for (const [i, id] of ids.entries()) {
+    const audio = i === 0 && loopback
+    const mode = await bridge.selectSource(
+      id,
+      audio,
+      key ? { key, ids: i === 0 ? ids : undefined } : undefined,
+    )
+    signal.throwIfAborted()
+    const display = await acquire(
+      devices.getDisplayMedia({
+        video: {
+          frameRate: { ideal: options.fps, max: options.fps },
+          ...(options.maxHeight > 0 && { height: { max: options.maxHeight } }),
+        },
+        audio,
+      }),
+      signal,
+    )
+    primary ??= display
+    drawing = plan ? 'preview' : mode || undefined
+    const track = display.getVideoTracks()[0]
+    if (!track || track.readyState !== 'live')
+      throw new Error('The selected video source is unavailable.')
+    track.contentHint = 'detail'
+    tracks.push(track)
+    track.addEventListener(
+      'ended',
+      () => {
+        if (!plan || !tracks.some((input) => input.readyState === 'live')) onEnded()
+        else onWarning('Window ' + (i + 1) + ' closed. Other windows are still available.')
       },
-      audio: loopback,
-    }),
-    signal,
-  )
-  const video = display.getVideoTracks()[0]
-  if (!video || video.readyState !== 'live') throw new Error('The selected video source is unavailable.')
-  video.addEventListener('ended', onEnded, { once: true, signal })
-  video.contentHint = 'detail'
+      { once: true, signal },
+    )
+  }
+  const scenes = plan && sceneVideo(tracks, plan, options.maxHeight, options.fps, signal, onError)
+  const video = scenes?.track ?? tracks[0]
 
   let mic: MediaStreamTrack | undefined
   if (options.microphone) {
@@ -161,7 +191,7 @@ export async function openInputs(
   // A denied loopback request can leave an ended audio track in the stream.
   // Inspect it after the microphone prompt, which may have taken some time.
   const desktop = loopback
-    ? display.getAudioTracks().find((track) => track.readyState === 'live')
+    ? primary?.getAudioTracks().find((track) => track.readyState === 'live')
     : undefined
   const recording = new MediaStream([video])
   const previewStream = new MediaStream([video])
@@ -225,6 +255,7 @@ export async function openInputs(
     })
   }
   return {
+    switchScene: scenes?.switchScene,
     preview: {
       drawing:
         drawing === 'display' || (drawing === 'preview' && supportsInkVideo()) ? drawing : undefined,

@@ -44,7 +44,7 @@ export class WindowControls {
 
   constructor(private readonly win: BrowserWindow) {}
 
-  run(action: WindowCommand, recording: boolean) {
+  run(action: WindowCommand, recording: boolean, scenes = false) {
     const win = this.win
     if (win.isDestroyed()) return false
     switch (action) {
@@ -92,6 +92,7 @@ export class WindowControls {
         break
       }
       case 'compact': {
+        if (win.isMinimized()) win.restore()
         if (!recording || this.restoreTo || win.isFullScreen()) break
         this.restoreTo = { bounds: win.getNormalBounds(), maximized: win.isMaximized() }
         const { workArea } = screen.getDisplayMatching(win.getBounds())
@@ -102,7 +103,7 @@ export class WindowControls {
           x: workArea.x + workArea.width - 448,
           y: workArea.y + 20,
           width: 428,
-          height: 68,
+          height: scenes ? 118 : 68,
         })
         win.setResizable(false)
         win.setAlwaysOnTop(true, 'floating')

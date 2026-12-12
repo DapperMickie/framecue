@@ -54,6 +54,9 @@ export interface StudioInfo {
   directory: string
   shortcut: string
   drawingShortcut: string
+  sceneKeys: string[]
+  agentEnabled: boolean
+  agentCli: string
   tray: boolean
   keepRunning: boolean
   systemAudio: boolean
@@ -66,7 +69,8 @@ export interface StudioInfo {
 
 export type WindowCommand =
   'minimize' | 'maximize' | 'close' | 'compact' | 'restore' | 'handoff' | 'dismiss' | 'focus'
-export type RecorderCommand = 'toggle' | 'stop' | 'pause' | 'hide' | 'draw'
+export type SceneCommand = 'next' | 'previous' | number
+export type RecorderCommand = 'toggle' | 'stop' | 'pause' | 'hide' | 'draw' | { scene: SceneCommand }
 
 export interface StudioBridge extends Omit<CaptureBridge, keyof AppAudioBridge>, AppAudioBridge {
   info(): Promise<StudioInfo>
@@ -101,6 +105,9 @@ export interface StudioBridge extends Omit<CaptureBridge, keyof AppAudioBridge>,
   stopLive(): Promise<void>
   window(command: WindowCommand): Promise<boolean>
   onCommand(fn: (command: RecorderCommand) => void): () => void
+  setAgent(enabled: boolean): Promise<boolean>
+  onAgent(fn: (event: { id: string; command: import('./agent').AgentCommand }) => void): () => void
+  answerAgent(id: string, result: unknown, error?: string): Promise<void>
   onRelay(fn: (state: RelayState) => void): () => void
 }
 

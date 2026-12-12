@@ -4,6 +4,10 @@ import { defaultTitle, messageOf } from '../shared/format'
 import type { CapturePreview, Clip } from '../shared/types'
 import { readMix, type AudioMix } from '../shared/audio'
 import { CaptureEngine } from './capture'
+import type { SceneCommand } from '../shared/bridge'
+import { validateScenePlan, type ScenePlan, type Transition } from '../shared/scenes'
+import { loadPreset, savePreset } from './scenes/preset'
+import { annotate } from './agent'
 
 export type Config = {
   maxHeight: number
@@ -41,6 +45,15 @@ const defaults = (info: StudioInfo): Config => {
 export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boolean) => void) {
   const [config, setConfig] = useState(() => defaults(info))
   const [phase, setPhase] = useState<Phase>('idle')
+  const [advanced, setAdvanced] = useState(false)
+  const [plan, setPlan] = useState(loadPreset)
+  const [sceneKeys, setSceneKeys] = useState<string[]>([])
+  const [agent, setAgent] = useState(false)
+  const agentInk = useRef<HTMLCanvasElement | null>(null)
+  const [singleOverride, setSingleOverride] = useState(false)
+  const usingScenes = advanced && !singleOverride
+  const configured = plan.sources.length > 0 && plan.sources.every((source) => !!source.id)
+  const sceneIndex = useRef(plan.active)
   const [source, setSource] = useState<Source>(() => ({
     id: 'primary',
     kind: 'screen',
@@ -152,8 +165,25 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
     await engine.close().catch((error) => setWarning(messageOf(error)))
   }
 
-  async function open(start: boolean, settings = config, chosen = source, shortcut = false) {
+  async function open(
+    start: boolean,
+    settings = config,
+    chosen = source,
+    shortcut = false,
+    automation?: { window?: Source },
+  ) {
+    if (automation && state.current !== 'idle') return
     if (!['idle', 'preview'].includes(state.current)) return
+    const scenes = advanced && !automation?.window ? plan : undefined
+    if (scenes && !configured) {
+      if (shortcut) void api.window('focus')
+      if (automation) throw new Error('Assign the windows in Advanced mode first.')
+      return setWarning('Set up scenes and choose the windows to record first.')
+    }
+    if (automation) {
+      setAgent(true)
+      setSingleOverride(!!automation.window)
+    }
     quickTake.current = shortcut
     const current = start && state.current === 'preview' ? preview : undefined
     const request = ++generation.current
@@ -169,8 +199,11 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
         current ||
         (await engine.preview({
           ...settings,
-          sourceId: chosen.id,
-          sourceName: chosen.name,
+          plan: scenes,
+          sourceId: scenes?.sources[0].id ?? chosen.id,
+          sourceName: scenes
+            ? 'Scenes · ' + scenes.sources.length + ' window' + (scenes.sources.length === 1 ? '' : 's')
+            : chosen.name,
         }))
       if (request !== generation.current) return
       setPreview(input)
@@ -180,13 +213,16 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
         transition('preview')
         return
       }
-      await api.armLive(live ?? null)
-      await engine.start(defaultTitle(new Date(), info.files.filenamePrefix))
+      await api.armLive(automation ? null : (live ?? null))
+      await engine.start(defaultTitle(new Date(), automation ? 'Agent' : info.files.filenamePrefix))
       transition('recording')
       void api
         .info()
         .then((settings) => {
-          if (request === generation.current) setDrawingKey(settings.drawingShortcut)
+          if (request === generation.current) {
+            setDrawingKey(settings.drawingShortcut)
+            setSceneKeys(settings.sceneKeys)
+          }
         })
         .catch(() => undefined)
       if (stopOnceStarted.current) {
@@ -194,6 +230,14 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
         return
       }
       if (settings.compact) await minimize(true).catch((error) => setWarning(messageOf(error)))
+      if (automation) {
+        if (state.current !== 'recording') throw new Error('Recording interrupted.')
+        return {
+          width: input.width,
+          height: input.height,
+          scene: scenes ? scenes.active + 1 : undefined,
+        }
+      }
     } catch (error) {
       if (request !== generation.current || state.current === 'idle') return
       await engine.close().catch(() => undefined)
@@ -203,6 +247,9 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
       if (shortcut) void api.window('focus')
       if (info.usePortal) setSource({ id: 'primary', name: 'System picker', kind: 'screen' })
       transition('idle')
+      setAgent(false)
+      setSingleOverride(false)
+      if (automation) throw error
     }
   }
 
@@ -234,12 +281,17 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
       if (warnings.size) clip.warning = Array.from(warnings).join(' ')
       setWarning('')
       onSaved(clip, quick)
+      return clip
     } catch (error) {
       void api.window('restore').then(() => api.window('focus'))
       setWarning(messageOf(error))
     } finally {
       quickTake.current = false
       setQuickSaving(false)
+      setSceneKeys([])
+      agentInk.current = null
+      setAgent(false)
+      setSingleOverride(false)
       transition('idle')
       setMuted({ microphone: false, systemAudio: false })
       setDuration(0)
@@ -259,6 +311,7 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
   }
 
   async function toggleDrawing() {
+    if (agent) return
     if (state.current !== 'recording' || !preview?.drawing) return
     const request = generation.current
     try {
@@ -294,6 +347,43 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
     setConfig((old) => ({ ...old, mix: next }))
   }
 
+  function applyPlan(next: ScenePlan) {
+    if (state.current !== 'idle') return
+    validateScenePlan(next)
+    sceneIndex.current = next.active
+    setPlan(next)
+    try {
+      savePreset(next)
+    } catch {
+      setWarning('This layout can only be used for this session.')
+    }
+  }
+
+  function switchScene(command: SceneCommand, effect = plan.transition) {
+    if (!usingScenes || !configured || busy) return
+    const count = plan.scenes.length
+    const index =
+      typeof command === 'number'
+        ? command
+        : (sceneIndex.current + (command === 'next' ? 1 : count - 1)) % count
+    if (!Number.isInteger(index) || !plan.scenes[index]) throw new Error('Scene number is out of range.')
+    if (index !== sceneIndex.current) {
+      agentInk.current = null
+      engine.updateInk(null)
+      setDrawing(false)
+      setDrawingStarted(false)
+      engine.switchScene(index, effect)
+      sceneIndex.current = index
+    }
+    setPlan((current) => ({ ...current, active: index, transition: effect }))
+  }
+
+  async function changeMode(value: boolean) {
+    if (locked || value === advanced) return
+    await closePreview()
+    setAdvanced(value)
+  }
+
   function toggleAudio(key: AudioKey) {
     if (!recording) adjust({ [key]: !config[key] })
     else if (preview?.[key]) {
@@ -303,6 +393,36 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
   }
 
   return {
+    advanced: usingScenes,
+    changeMode,
+    applyPlan,
+    plan,
+    configured,
+    sceneKeys,
+    switchScene,
+    setTransition: (transition: Transition) => setPlan((current) => ({ ...current, transition })),
+    agent,
+    mark: (command: Parameters<typeof annotate>[1] | { action: 'clear' }) => {
+      if (!agent || state.current !== 'recording' || !preview)
+        throw new Error('No active agent recording.')
+      if (command.action === 'clear') agentInk.current = null
+      else {
+        const canvas = (agentInk.current ??= Object.assign(document.createElement('canvas'), {
+          width: preview.width,
+          height: preview.height,
+        }))
+        annotate(canvas, command)
+      }
+      engine.updateInk(agentInk.current)
+    },
+    startAgent: (window?: Source) =>
+      open(
+        true,
+        { ...config, microphone: false, systemAudio: false, compact: true },
+        window ?? source,
+        false,
+        { window },
+      ),
     phase,
     locked,
     busy,

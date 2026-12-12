@@ -6,11 +6,12 @@ import {
   type Page,
 } from '@playwright/test'
 import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
+import { promisify } from 'node:util'
 import { join, resolve } from 'node:path'
 import { mockT3 } from './fixtures/cli'
 import { simulateLinkedHost } from './fixtures/linked'
-import { nativeTestWindow, syntheticWindow } from './fixtures/desktop'
+import { nativeTestWindow, sceneWindows, syntheticWindow } from './fixtures/desktop'
 import { receivePhone } from '../src/main/phone'
 
 type Studio = {
@@ -20,8 +21,9 @@ type Studio = {
   t3: Awaited<ReturnType<typeof mockT3>>
 }
 
-const test = base.extend<{ studio: Studio }>({
-  studio: async ({}, use, info) => {
+const test = base.extend<{ studio: Studio; comparison: boolean }>({
+  comparison: [false, { option: true }],
+  studio: async ({ comparison }, use, info) => {
     const dir = info.outputPath('isolated studio')
     const userData = join(dir, 'profile')
     await mkdir(userData, { recursive: true })
@@ -63,7 +65,9 @@ const test = base.extend<{ studio: Studio }>({
       })
       expect(resolve(profile)).toBe(resolve(userData))
       await page.evaluate(() => document.fonts.ready)
-      if (process.env.FRAMECUE_NATIVE && process.platform === 'win32') await nativeTestWindow(app)
+      const native = !!process.env.FRAMECUE_NATIVE && process.platform === 'win32'
+      if (comparison) await sceneWindows(app, native)
+      else if (native) await nativeTestWindow(app)
       else await syntheticWindow(app)
       await use({ app, page, t3, dir })
       expect(errors).toEqual([])
@@ -120,6 +124,46 @@ async function setMini(page: Page, enabled: boolean) {
 async function record(page: Page) {
   await button(page, 'Start recording').click()
   await expect(button(page, 'Stop recording')).toBeVisible()
+}
+
+async function observeInputs(page: Page) {
+  const inputs = await page.evaluateHandle(() => {
+    const media = navigator.mediaDevices
+    const capture = media.getDisplayMedia.bind(media)
+    const microphone = media.getUserMedia.bind(media)
+    const opened = { tracks: [] as MediaStreamTrack[], microphone: false, systemAudio: false }
+    Object.defineProperties(media, {
+      getDisplayMedia: {
+        configurable: true,
+        value: async (request: DisplayMediaStreamOptions = {}) => {
+          opened.systemAudio ||= Boolean(request.audio)
+          const stream = await capture(request)
+          opened.tracks.push(...stream.getVideoTracks())
+          return stream
+        },
+      },
+      getUserMedia: {
+        configurable: true,
+        value: async (request: MediaStreamConstraints) => {
+          opened.microphone ||= Boolean(request.audio)
+          return microphone(request)
+        },
+      },
+    })
+    return opened
+  })
+  return () =>
+    inputs.evaluate(({ tracks, microphone, systemAudio }) => ({
+      tracks: tracks.map((track) => track.readyState),
+      microphone,
+      systemAudio,
+    }))
+}
+
+// Keep each state on tape for a full second even in compact mode.
+async function holdView(page: Page) {
+  const timer = page.locator('.timer:visible')
+  for (let i = 0; i < 2; i++) await expect(timer).not.toHaveText(await timer.innerText())
 }
 
 test('two buttons produce a seekable walkthrough, copy and send to both thread types', async ({
@@ -236,6 +280,219 @@ test('two buttons produce a seekable walkthrough, copy and send to both thread t
   await button(page, 'Delete permanently').click()
   await expect(page.getByText('No recordings yet')).toBeVisible()
   expect(await stat(clip.path).catch(() => null)).toBeNull()
+})
+
+test.describe('Advanced scenes', () => {
+  test.use({ comparison: true })
+
+  test('compares two windows, cuts, fades and slides in one narrated take', async ({ studio }) => {
+    const { page, t3 } = studio
+    const inputs = await observeInputs(page)
+    const states = async () => (await inputs()).tracks
+    await expect(button(page, 'Basic mode')).toHaveAttribute('aria-pressed', 'true')
+    await expect(button(page, 'Set up scenes')).toBeHidden()
+    await setMini(page, false)
+    await page.getByLabel('Resolution').selectOption('720')
+    await page.getByLabel('Microphone device').selectOption('test-mic')
+    await button(page, 'Advanced mode').click()
+    await button(page, 'Set up scenes').click()
+    await button(page, 'Phone sample').click()
+    await button(page, 'Browser sample').click()
+    await capture(page, 'scene-editor')
+    await button(page, 'Apply scenes').click()
+    await expect(button(page, 'Edit scenes')).toBeVisible()
+    expect(await states()).toEqual([])
+    await button(page, 'Preview source').click()
+    await expect(button(page, 'Close preview')).toBeVisible()
+    await expect.poll(states).toEqual(['live', 'live'])
+    await expect
+      .poll(() =>
+        page.locator('video.stream').evaluate((v: HTMLVideoElement) => [v.videoWidth, v.videoHeight]),
+      )
+      .toEqual([1280, 720])
+    await capture(page, 'scene-preview')
+    await record(page)
+    await holdView(page)
+    const transition = page.getByLabel('Transition', { exact: true })
+    await transition.selectOption('cut')
+    await button(page, 'Scene 1').click()
+    await holdView(page)
+    await transition.selectOption('fade')
+    await button(page, 'Scene 2').click()
+    await holdView(page)
+    await transition.selectOption('slide')
+    await button(page, 'Mini controls').click()
+    await button(page, 'Scene 3').click()
+    await holdView(page)
+    await capture(page, 'scene-mini')
+    expect(await states()).toEqual(['live', 'live'])
+    await button(page, 'Stop recording').click()
+    await expect(page.getByText('Saved on this computer')).toBeVisible()
+    await expect.poll(states).toEqual(['ended', 'ended'])
+    const saved = await page.evaluate(() => window.studio.list())
+    expect(saved).toHaveLength(1)
+    const [clip] = saved
+    expect(clip).toMatchObject({ width: 1280, height: 720, microphone: true })
+    expect(clip.warning).toBeUndefined()
+    expect(await t3.messages()).toEqual([])
+    if (process.env.FRAMECUE_SCREENSHOTS)
+      await copyFile(clip.path, resolve('artifacts/synthetic-scenes.webm'))
+
+    const ffmpeg = resolve(
+      'node_modules/ffmpeg-static',
+      process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
+    )
+    const decode = (...args: string[]) =>
+      execFileSync(ffmpeg, ['-v', 'error', '-i', clip.path, ...args, '-'], {
+        windowsHide: true,
+        maxBuffer: 16 * 1024 * 1024,
+      })
+    const audio = decode('-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 'u8')
+    expect(audio.length).toBeGreaterThan((clip.durationMs - 1000) * 8)
+    for (let i = 4000; i + 4000 < audio.length; i += 4000)
+      expect(audio.subarray(i, i + 4000).some((sample) => Math.abs(sample - 128) > 4)).toBe(true)
+
+    // Scan the middle of the encoded image. The phone is red, the browser
+    // blue. Fade blends them to purple. Slide brings red in from the right
+    // while the outgoing blue window still occupies the left of the frame.
+    const frames = decode(
+      '-vf',
+      'fps=20,scale=80:46,crop=80:2:0:22',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'rawvideo',
+    )
+    const views: string[] = []
+    for (let i = 0; i < frames.length; i += 80 * 2 * 3) {
+      const red = (x: number) => frames[i + x * 3] > 185 && frames[i + x * 3 + 2] < 100
+      const blue = (x: number) => frames[i + x * 3] < 100 && frames[i + x * 3 + 2] > 185
+      const [r, g, b] = frames.subarray(i + 40 * 3, i + 41 * 3)
+      if (blue(5) && [20, 32, 44, 56, 68, 76].some(red)) views.push('slide')
+      else if (red(10) && blue(68)) views.push('split')
+      else if (red(40) && !blue(68)) views.push('phone')
+      else if (blue(10) && blue(40) && blue(68)) views.push('browser')
+      else if (r > 85 && b > 95 && g < 125) views.push('blend')
+    }
+    let start = 0
+    for (const expected of ['split', 'phone', 'blend', 'browser', 'slide', 'split']) {
+      const index = views.indexOf(expected, start)
+      expect(
+        index,
+        'Missing ' + expected + ' in ' + views.filter((v, i) => v !== views[i - 1]).join(' → '),
+      ).toBeGreaterThanOrEqual(start)
+      start = index + 1
+    }
+  })
+})
+
+test('agent control records only an approved window, points and clears without audio or T3', async ({
+  studio,
+}) => {
+  const { dir, page, t3 } = studio
+  const inputs = await observeInputs(page)
+  const run = promisify(execFile)
+  const cli = async (...args: string[]) => {
+    const { stdout } = await run(
+      process.execPath,
+      [resolve('scripts/framecue.mjs'), '--profile', join(dir, 'profile'), ...args],
+      { windowsHide: true, timeout: 30_000 },
+    )
+    return JSON.parse(stdout)
+  }
+  const name = 'Framecue Test Pattern'
+  const start = () => cli('start', '--window', name)
+  async function allow(enabled: boolean) {
+    await button(page, 'Settings').click()
+    await button(page, 'Agent').click()
+    const toggle = page.getByRole('switch', { name: 'Allow agent control', exact: true })
+    await expect(toggle).toHaveAttribute('aria-checked', String(!enabled))
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-checked', String(enabled))
+    if (enabled) await capture(page, 'agent-settings')
+    await button(page, 'Close dialog').click()
+  }
+
+  await expect(start()).rejects.toThrow(/agent control is unavailable/i)
+  await allow(true)
+  expect(await cli('status')).toMatchObject({ agent: false })
+  expect(await cli('windows')).toEqual([
+    expect.objectContaining({ name, id: expect.stringMatching(/^window:/) }),
+  ])
+  await expect(cli('start', '--window', 'screen:0:0')).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringMatching(/window|screen/i),
+  })
+  expect((await inputs()).tracks).toEqual([])
+  await start()
+  await expect(page.getByText('Agent recording', { exact: true })).toBeVisible()
+  await expect(button(page, 'Stop recording')).toBeVisible()
+  expect(await cli('status')).toMatchObject({ agent: true })
+  const silent = { microphone: false, systemAudio: false }
+  expect(await inputs()).toEqual({ ...silent, tracks: ['live'] })
+  await holdView(page)
+  await cli('point', '0.25', '0.5', 'Test this')
+  await capture(page, 'agent-recording')
+  await holdView(page)
+  await cli('clear')
+  await holdView(page)
+  const stopped = await cli('stop')
+  await expect(page.getByText('Saved on this computer')).toBeVisible()
+  const saved = await page.evaluate(() => window.studio.list())
+  expect(saved).toHaveLength(1)
+  const [clip] = saved
+  expect(clip).toMatchObject({ ...silent, sourceName: name })
+  expect(stopped).toMatchObject({ path: clip.path, durationMs: clip.durationMs })
+  expect(await cli('status')).toMatchObject({ agent: false })
+  await allow(false)
+  await expect(start()).rejects.toThrow(/agent control is unavailable/i)
+  expect(await inputs()).toEqual({ ...silent, tracks: ['ended'] })
+  expect(await t3.messages()).toEqual([])
+
+  const ffmpeg = resolve(
+    'node_modules/ffmpeg-static',
+    process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
+  )
+  const { stdout: frames, stderr } = await run(
+    ffmpeg,
+    [
+      '-hide_banner',
+      '-i',
+      clip.path,
+      '-vf',
+      'fps=5,scale=640:360',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'rawvideo',
+      '-',
+    ],
+    { encoding: 'buffer', windowsHide: true, maxBuffer: 64 * 1024 * 1024 },
+  )
+  expect(stderr.toString()).toMatch(/Video: vp[89]/)
+  expect(stderr.toString()).not.toContain('Audio:')
+  // The target is on the boundary of the gold and orange bars. Look for
+  // saturated yellow at the arrowhead and in the label away from the tip.
+  const pixels = 640 * 360
+  const marks = []
+  for (let offset = 0; offset < frames.length; offset += pixels * 3) {
+    let tip = 0,
+      away = 0
+    for (let i = 0; i < pixels; i++) {
+      const p = offset + i * 3
+      if (frames[p] < 186 || frames[p + 1] < 162 || frames[p + 2] > 81) continue
+      if (Math.abs((i % 640) - 160) < 24 && Math.abs(Math.floor(i / 640) - 180) < 24) tip++
+      else away++
+    }
+    marks.push({ tip, away })
+  }
+  expect(
+    marks.filter(({ tip, away }) => tip > 8 && away > 50).length,
+    JSON.stringify(marks),
+  ).toBeGreaterThanOrEqual(3)
+  expect([...marks.slice(0, 2), ...marks.slice(-3)].every(({ tip, away }) => tip < 8 && away < 50)).toBe(
+    true,
+  )
 })
 
 test('display drawing shortcut opens an isolated overlay and returns input before saving', async ({

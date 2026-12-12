@@ -1,4 +1,5 @@
 import type { AppAudioBridge, AudioMix } from './audio'
+import type { ScenePlan } from './scenes'
 
 export interface ClipMeta {
   title: string
@@ -21,6 +22,7 @@ export interface Clip extends ClipMeta {
 }
 
 export interface CaptureOptions {
+  plan?: ScenePlan
   mix?: AudioMix
   sourceId: string
   sourceName: string
@@ -42,8 +44,12 @@ export interface CapturePreview {
 }
 
 export interface CaptureBridge extends Partial<AppAudioBridge> {
-  selectSource(sourceId: string, systemAudio: boolean): Promise<'display' | 'preview' | void>
-  begin(meta: ClipMeta): Promise<string>
+  selectSource(
+    sourceId: string,
+    systemAudio: boolean,
+    batch?: { key: string; ids?: string[] },
+  ): Promise<'display' | 'preview' | void>
+  begin(meta: ClipMeta, sceneCount?: number): Promise<string>
   append(id: string, sequence: number, bytes: Uint8Array): Promise<void>
   finish(id: string, durationMs: number): Promise<Clip>
   abort(id: string): Promise<void>

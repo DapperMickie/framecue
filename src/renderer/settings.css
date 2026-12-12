@@ -12,6 +12,24 @@
 .settings-tabs button:disabled[aria-pressed='true'] {
   opacity: 1;
 }
+.agent-settings {
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.agent-settings .subtitle {
+  margin: 0;
+  color: #d5dced;
+}
+.agent-settings .command-preview > span {
+  flex-wrap: wrap;
+}
+.agent-settings .preview-command {
+  margin-left: auto;
+  min-height: 26px;
+}
+.agent-settings .command-example {
+  user-select: all;
+}
 .advanced-settings,
 .advanced-settings fieldset,
 .extra-paths > div {

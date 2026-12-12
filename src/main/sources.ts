@@ -15,6 +15,7 @@ export class SourcePicker {
     return this.displayId
   }
   private selection = 0
+  private batch?: { key: string; windows: Map<string, Electron.DesktopCapturerSource> }
   private cache = new Map<string, Electron.DesktopCapturerSource>()
   private chosen?: { video: Electron.DesktopCapturerSource; audio: boolean; expires: number }
 
@@ -107,11 +108,34 @@ export class SourcePicker {
     })
   }
 
-  async select(id: string, audio: boolean) {
+  async select(id: string, audio: boolean, batch?: { key: string; ids?: string[] }) {
     const request = ++this.selection
     this.chosen = undefined
     let video: Electron.DesktopCapturerSource | undefined
-    if (id === 'primary') {
+    if (!batch || batch.ids) this.batch = undefined
+    if (batch && !usePortal) {
+      if (!id.startsWith('window:')) throw new Error('Choose a window for each scene source.')
+      if (batch.ids) {
+        const ids = new Set(batch.ids)
+        const items = await this.enumerate('window', false)
+        if (request !== this.selection) throw new Error('Selection cancelled.')
+        const windows = new Map(items.filter((item) => ids.has(item.id)).map((item) => [item.id, item]))
+        if (windows.size !== ids.size) {
+          const missing = batch.ids.findIndex((item) => !windows.has(item))
+          throw new Error('Window ' + (missing + 1) + ' is unavailable. Edit scenes to choose it again.')
+        }
+        this.batch = { key: batch.key, windows }
+      }
+      if (this.batch?.key === batch.key) {
+        video = this.batch.windows.get(id)
+        this.batch.windows.delete(id)
+        if (!this.batch.windows.size) this.batch = undefined
+      }
+    } else if (batch && usePortal) {
+      if (!id.startsWith('portal-window:')) throw new Error('Choose window slots in the scene editor.')
+      const grant = await this.enumerate('window', false)
+      if (grant.length === 1) video = grant[0]
+    } else if (id === 'primary') {
       const screens = await this.enumerate('screen', false)
       const primary = String(screen.getPrimaryDisplay().id)
       video =
@@ -136,7 +160,7 @@ export class SourcePicker {
     // an input-intercepting overlay on a monitor based on its array index.
     const displays = screen.getAllDisplays()
     this.displayId =
-      !usePortal && video.id.startsWith('screen:')
+      !batch && !usePortal && video.id.startsWith('screen:')
         ? (
             displays.find((display) => String(display.id) === video.display_id) ??
             (displays.length === 1 ? displays[0] : undefined)

@@ -1,0 +1,126 @@
+.video-mode,
+.video-mode [role='group'],
+.scene-strip,
+.scene-track,
+.scene-effect {
+  display: flex;
+  align-items: center;
+}
+.video-mode {
+  justify-content: space-between;
+  gap: 6px;
+}
+.video-mode [role='group'] {
+  background: #0e121a;
+  box-shadow: inset 0 0 0 1px #ffffff10;
+  padding: 3px;
+  border-radius: 9px;
+}
+.video-mode button {
+  font-size: 12px;
+  padding: 4px clamp(8px, 0.85vw, 14px);
+  color: var(--muted);
+  border-radius: 6px;
+}
+.video-mode button:hover:enabled {
+  color: white;
+}
+.video-mode [aria-pressed='true'] {
+  color: #d3e2ff;
+  background: #253651;
+  box-shadow:
+    inset 0 0 0 1px #94b9ff33,
+    0 1px 3px #0005;
+}
+.canvas:has(.scene-strip) {
+  grid-template-rows: minmax(0, 1fr) auto var(--transport-height);
+}
+.scene-strip {
+  gap: 6px;
+  min-width: 0;
+  padding: 0 16px;
+  height: clamp(50px, 7.4vh, 64px);
+  background: #121926ed;
+  border-top: 1px solid #ffffff12;
+}
+.scene-step {
+  flex: none;
+  color: var(--dim);
+  width: 28px;
+  height: 33px;
+  border-radius: 8px;
+}
+.scene-track {
+  flex: 1;
+  gap: 7px;
+  padding: 4px;
+  overflow: auto hidden;
+}
+.scene-track button {
+  flex: none;
+  max-width: 200px;
+  height: 34px;
+  border-radius: 8px;
+  padding: 0 12px 0 6px;
+  font-size: 13px;
+  color: var(--dim);
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px #ffffff14;
+}
+.scene-track b {
+  font-weight: 535;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scene-track span {
+  font: 500 12px var(--mono);
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #101520;
+}
+.scene-step:hover:enabled,
+.scene-track button:hover:enabled {
+  background: var(--hover);
+  color: white;
+}
+.scene-track button[aria-pressed='true'] {
+  color: #e4edff;
+  background: #1d3765;
+  box-shadow: inset 0 0 0 1px #578bfa;
+}
+.scene-track [aria-pressed='true'] span {
+  background: var(--blue);
+  color: white;
+}
+.scene-effect {
+  gap: 12px;
+  padding-left: 20px;
+  margin-left: 8px;
+  border-left: 1px solid var(--outline);
+}
+.scene-effect select {
+  min-height: 34px;
+  width: 92px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+.mini-studio {
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.mini-studio .scene-strip {
+  padding: 0 6px;
+  gap: 2px;
+  height: 50px;
+}
+.mini-studio .scene-track {
+  gap: 4px;
+}
+.mini-studio .scene-track button {
+  height: 30px;
+  max-width: 112px;
+  padding: 0 7px 0 4px;
+  gap: 5px;
+  font-size: 12px;
+}

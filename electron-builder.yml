@@ -9,6 +9,8 @@ files:
   - '!dist/media/**'
   - package.json
 extraResources:
+  - from: scripts/framecue.mjs
+    to: framecue.mjs
   - from: dist/media
     to: media
   - from: dist/Third-party-notices.txt

@@ -41,6 +41,8 @@ import {
 } from './preferences'
 import { cleanNote, recordingPrompt } from './prompt'
 import { SourcePicker, supportSystemAudio, usePortal } from './sources'
+import { AgentServer } from './agent-server'
+import { randomUUID } from 'node:crypto'
 import { desktopThreadLink, T3Client } from './t3'
 import { Connections } from './t3/connection'
 import { checkedEnvironment, Destinations } from './t3/destinations'
@@ -94,10 +96,9 @@ function targetOf(value: T3Target): T3Target {
 }
 
 function hostCommands(win: BrowserWindow) {
-  return function handle<K extends Exclude<keyof StudioBridge, 'onCommand' | 'onRelay' | 'onImport'>>(
-    name: K,
-    handler: StudioBridge[K],
-  ) {
+  return function handle<
+    K extends Exclude<keyof StudioBridge, 'onCommand' | 'onRelay' | 'onImport' | 'onAgent'>,
+  >(name: K, handler: StudioBridge[K]) {
     ipcMain.handle('studio:' + name, (event, ...args: unknown[]) => {
       if (
         win.isDestroyed() ||
@@ -152,7 +153,39 @@ async function start() {
   const win = createStudio()
   const controls = new WindowControls(win)
   const picker = new SourcePicker(win)
+  let pending: { id: string; finish: (result: unknown, error?: string) => void } | undefined
+  const agent = new AgentServer(
+    app.getPath('userData'),
+    (command) =>
+      new Promise((resolve, reject) => {
+        const id = randomUUID()
+        const timer = setTimeout(
+          () => finish(null, 'Studio timed out. Check the recording controls.'),
+          85000,
+        )
+        function finish(result: unknown, error?: string) {
+          clearTimeout(timer)
+          pending = undefined
+          if (error) reject(new Error(error))
+          else resolve(result)
+        }
+        pending = { id, finish }
+        try {
+          win.webContents.send('studio-agent', { id, command })
+        } catch {
+          finish(null, 'Studio is unavailable.')
+        }
+      }),
+  )
+  function disconnectAgent() {
+    agent.disable()
+    pending?.finish(null, 'Agent control stopped.')
+  }
+  win.webContents.on('render-process-gone', disconnectAgent)
+  win.on('closed', disconnectAgent)
+  app.on('will-quit', disconnectAgent)
   win.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) disconnectAgent()
     if (isMainFrame && !isSameDocument) audio.stop()
   })
   win.on('closed', () => audio.stop())
@@ -173,6 +206,7 @@ async function start() {
     win,
     () => command('toggle'),
     () => command('draw'),
+    (scene) => command({ scene }),
   )
   await hotkeys.register()
   const background = process.argv.includes('--background') && hotkeys.available && hotkeys.shortcut
@@ -215,6 +249,11 @@ async function start() {
     directory,
     shortcut: hotkeys.shortcut,
     drawingShortcut: hotkeys.drawingShortcut,
+    sceneKeys: hotkeys.sceneShortcuts,
+    agentEnabled: agent.enabled,
+    agentCli: app.isPackaged
+      ? join(process.resourcesPath, 'framecue.mjs')
+      : join(app.getAppPath(), 'scripts', 'framecue.mjs'),
     tray: hotkeys.available,
     keepRunning: hotkeys.keepRunning,
     systemAudio: supportSystemAudio,
@@ -225,6 +264,16 @@ async function start() {
     files,
   })
   handle('info', async () => studioInfo())
+  handle('setAgent', async (enabled) => {
+    if (enabled === true) {
+      if (usePortal) throw new Error('Agent capture requires native window selection.')
+      await agent.enable()
+    } else disconnectAgent()
+    return agent.enabled
+  })
+  handle('answerAgent', async (id, result, error) => {
+    if (pending && pending.id === id) pending.finish(result, error)
+  })
   handle('toggleOverlay', async () => {
     if (!active || finalizing || picker.drawingDisplay === undefined)
       throw new Error('Choose a display and start a recording first.')
@@ -253,7 +302,7 @@ async function start() {
       win.hide()
       return controls.run('restore', false)
     }
-    return controls.run(action, Boolean(active))
+    return controls.run(action, Boolean(active), usingScenes)
   })
   handle('networks', async () => networks())
   handle('cancelImport', async () => importer.cancel())
@@ -272,9 +321,9 @@ async function start() {
   handle('startAudio', (id, keys) => audio.start(id, keys))
   handle('readAudio', (id) => audio.read(id))
   handle('stopAudio', async (id) => audio.stop(id))
-  handle('selectSource', (source, audio) => {
+  handle('selectSource', (source, audio, batch) => {
     if (active) throw new Error('Stop recording before changing the source.')
-    return picker.select(source, audio)
+    return picker.select(source, audio, batch)
   })
   handle('armLive', async (config) => {
     if (active) throw new Error('Finish this recording before changing its delivery mode.')
@@ -289,7 +338,9 @@ async function start() {
     relay?.stop()
   })
 
+  let usingScenes = false
   function ended() {
+    usingScenes = false
     overlay.close()
     active = undefined
     hotkeys.recording(false)
@@ -301,7 +352,7 @@ async function start() {
     else controls.reveal(false)
   }
 
-  handle('begin', async (meta) => {
+  handle('begin', async (meta, sceneCount) => {
     await initialized
     if (active || delivery || importer.busy || configuring)
       throw new Error('Finish the current operation before starting another recording.')
@@ -309,7 +360,8 @@ async function start() {
     armed = undefined
     const id = await library.begin(meta)
     active = id
-    hotkeys.recording(true)
+    usingScenes = !!sceneCount
+    hotkeys.recording(true, sceneCount)
     blocker = powerSaveBlocker.start('prevent-app-suspension')
     if (config && ffmpegPath) {
       relay = new LiveRelay({

@@ -4,6 +4,7 @@ import type { AudioMix } from '../../shared/audio'
 import type { AppLevels } from './audio-graph'
 import { encoder, Recording } from './recorder'
 import { inkVideo } from './ink-video'
+import type { Transition } from '../../shared/scenes'
 
 export interface CaptureCallbacks {
   onTime: (ms: number) => void
@@ -29,6 +30,10 @@ export class CaptureEngine {
 
   updateInk = (canvas: HTMLCanvasElement | null) => this.ink?.update(canvas)
 
+  switchScene(index: number, transition: Transition) {
+    this.inputs?.switchScene?.(index, transition)
+  }
+
   constructor(
     private readonly bridge: CaptureBridge,
     private readonly callbacks: CaptureCallbacks,
@@ -49,6 +54,7 @@ export class CaptureEngine {
         controller.signal,
         () => this.interrupt(),
         (message, key) => this.callbacks.onWarning?.(message, key),
+        (error) => this.interrupt(error),
       )
       controller.signal.throwIfAborted()
       this.inputs = inputs
@@ -87,7 +93,7 @@ export class CaptureEngine {
       sourceName: options.sourceName,
       width: settings.width || inputs.preview.width,
       height: settings.height || inputs.preview.height,
-      fps: Math.max(1, Math.round(settings.frameRate || options.fps)),
+      fps: options.plan ? options.fps : Math.max(1, Math.round(settings.frameRate || options.fps)),
       ...inputs.audioStatus(),
     }
     let stream = meta.microphone || meta.systemAudio ? inputs.recording : inputs.preview.stream
@@ -96,7 +102,7 @@ export class CaptureEngine {
       stream = new MediaStream([this.ink.track, ...stream.getAudioTracks()])
     }
     const recorder = encoder(stream, meta)
-    const id = await this.bridge.begin(meta)
+    const id = await this.bridge.begin(meta, options.plan?.scenes.length)
     let active: Recording | undefined
     try {
       if (this.inputs !== inputs || this.interrupted || video.readyState !== 'live') {

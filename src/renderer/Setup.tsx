@@ -1,5 +1,13 @@
-import { useEffect, useState } from 'react'
-import { AppWindowIcon, ArrowsClockwiseIcon, CheckIcon, FolderOpenIcon, MonitorIcon } from './icons'
+import { useEffect, useRef, useState } from 'react'
+import {
+  AppWindowIcon,
+  ArrowsClockwiseIcon,
+  CheckIcon,
+  CopyIcon,
+  FolderOpenIcon,
+  MonitorIcon,
+  TerminalWindowIcon,
+} from './icons'
 import type { Source, SourceKind, StudioInfo } from '../shared/bridge'
 import { AdvancedSettings } from './AdvancedSettings'
 import { CliSettings } from './CliSettings'
@@ -110,7 +118,99 @@ export function SourceChooser({
   )
 }
 
-type Panel = 'General' | 'T3 CLI' | 'Advanced'
+type Panel = 'General' | 'T3 CLI' | 'Agent' | 'Advanced'
+
+function AgentSettings({
+  info,
+  pending,
+  setPending,
+  update,
+}: {
+  info: StudioInfo
+  pending: boolean
+  setPending: (busy: boolean) => void
+  update: (value: Partial<StudioInfo>) => void
+}) {
+  const [error, setError] = useState('')
+  const [copyStatus, setCopyStatus] = useState('')
+  const example = useRef<HTMLElement>(null)
+  // Keep the command literal in PowerShell and POSIX shells, including paths
+  // containing spaces or dollar signs.
+  const path =
+    info.platform === 'win32'
+      ? info.agentCli.replace(/[$`]/g, '`$&')
+      : info.agentCli.replace(/[\\$"`]/g, '\\$&')
+  const command = 'node "' + path + '" status'
+
+  async function toggle() {
+    setPending(true)
+    setError('')
+    try {
+      const agentEnabled = await window.studio.setAgent(!info.agentEnabled)
+      update({ agentEnabled })
+    } catch (reason) {
+      setError(messageOf(reason))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  async function copyCommand() {
+    try {
+      await navigator.clipboard.writeText(command)
+      setCopyStatus('Copied')
+    } catch {
+      if (example.current) window.getSelection()?.selectAllChildren(example.current)
+      setCopyStatus(info.platform === 'darwin' ? 'Press ⌘C to copy' : 'Press Ctrl+C to copy')
+    }
+  }
+
+  return (
+    <div className="settings agent-settings">
+      <div className="setting-row">
+        <div className="grow">
+          <strong>Allow agent control</strong>
+          <small>
+            {info.usePortal
+              ? 'Agent control requires direct window capture. On Linux, use an X11 session.'
+              : 'Access ends when you turn this off or quit Framecue.'}
+          </small>
+        </div>
+        <Toggle
+          label="Allow agent control"
+          checked={info.agentEnabled}
+          disabled={pending || info.usePortal}
+          onChange={toggle}
+        />
+      </div>
+      {error && <Notice>{error}</Notice>}
+      {!info.usePortal && (
+        <>
+          <p className="subtitle">
+            Local apps running under your account can read window titles and record any window without
+            asking again. They can switch scenes and draw on the recording.
+          </p>
+          <div className="command-preview">
+            <span>
+              <TerminalWindowIcon size={16} /> Check agent status
+              <button type="button" className="preview-command" onClick={copyCommand}>
+                {copyStatus === 'Copied' ? <CheckIcon size={15} /> : <CopyIcon size={15} />}
+                <span aria-live="polite">{copyStatus || 'Copy command'}</span>
+              </button>
+            </span>
+            <code ref={example} className="command-example">
+              {command}
+            </code>
+          </div>
+          <p className="fine">
+            Agent recordings stay on this computer. Framecue leaves the microphone and system audio off
+            and sends nothing to T3 Code.
+          </p>
+        </>
+      )}
+    </div>
+  )
+}
 
 export function Settings({
   info,
@@ -137,7 +237,7 @@ export function Settings({
   return (
     <Modal title="Settings" close={close} busy={pending}>
       <nav className="segment settings-tabs" aria-label="Settings sections">
-        {(['General', 'T3 CLI', 'Advanced'] as const).map((name) => (
+        {(['General', 'T3 CLI', 'Agent', 'Advanced'] as const).map((name) => (
           <button
             key={name}
             disabled={pending}
@@ -244,6 +344,9 @@ export function Settings({
           {error && <Notice>{error}</Notice>}
           <p className="fine">Framecue {info.version} · WebM video with optional Opus audio</p>
         </div>
+      )}
+      {panel === 'Agent' && (
+        <AgentSettings info={info} update={update} pending={pending} setPending={setPending} />
       )}
       <div hidden={panel !== 'T3 CLI'}>
         <CliSettings

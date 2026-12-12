@@ -11,6 +11,7 @@ import {
   DotsSixVerticalIcon,
   EyeIcon,
   EyeSlashIcon,
+  FilmSlateIcon,
   KeyboardIcon,
   MicrophoneIcon,
   MicrophoneSlashIcon,
@@ -34,6 +35,7 @@ import { Notice, Select, Shortcut, Spinner, Toggle } from './components'
 import type { Recorder } from './useRecorder'
 import { InkSurface } from './ink/InkSurface'
 import { shortcutParts } from '../shared/shortcuts'
+import { SceneStrip } from './scenes/SceneStrip'
 
 function Stream({ stream, onResize }: { stream: MediaStream; onResize: (ratio: number) => void }) {
   const ref = useRef<HTMLVideoElement>(null)
@@ -58,8 +60,14 @@ function DrawButton({ rec, mini = false }: { rec: Recorder; mini?: boolean }) {
   return (
     <button
       className={mini ? 'icon draw-button' : 'keys-wrap draw-button'}
-      disabled={rec.phase !== 'recording' || !rec.preview?.drawing}
-      title={rec.phase === 'paused' ? 'Resume recording to draw' : label + (key ? ' (' + key + ')' : '')}
+      disabled={rec.agent || rec.phase !== 'recording' || !rec.preview?.drawing}
+      title={
+        rec.agent
+          ? 'The agent controls annotations'
+          : rec.phase === 'paused'
+            ? 'Resume recording to draw'
+            : label + (key ? ' (' + key + ')' : '')
+      }
       aria-label="Draw on recording"
       aria-pressed={rec.drawing}
       onClick={() => void rec.toggleDrawing()}
@@ -68,7 +76,7 @@ function DrawButton({ rec, mini = false }: { rec: Recorder; mini?: boolean }) {
       {!mini && (
         <>
           {rec.drawing ? 'Done' : 'Draw'}
-          {rec.drawingKey && <Shortcut shortcut={rec.drawingKey} mac={false} />}
+          {!rec.agent && rec.drawingKey && <Shortcut shortcut={rec.drawingKey} mac={false} />}
         </>
       )}
     </button>
@@ -167,23 +175,50 @@ function AudioMixer({ rec, info, open }: { rec: Recorder; info: StudioInfo; open
 }
 
 function VideoSettings({ rec, select }: { rec: Recorder; select: () => void }) {
-  const { source, locked, config } = rec
-  const InputIcon = source.kind === 'screen' ? MonitorIcon : AppWindowIcon
+  const { source, locked, config, advanced, configured, plan } = rec
+  const InputIcon = advanced
+    ? FilmSlateIcon
+    : rec.agent || source.kind === 'window'
+      ? AppWindowIcon
+      : MonitorIcon
+  const label = advanced ? (configured ? 'Edit scenes' : 'Set up scenes') : 'Choose screen or window'
+  const name = advanced ? label : rec.agent ? 'Agent window' : source.name
   return (
     <section className="video-source">
-      <h3>
-        <VideoCameraIcon />
-        Video source
-      </h3>
+      <div className="video-mode">
+        <h3>
+          <VideoCameraIcon />
+          Video
+        </h3>
+        <div role="group" aria-label="Capture mode">
+          {['Basic', 'Advanced'].map((mode, i) => (
+            <button
+              key={mode}
+              aria-label={mode + ' mode'}
+              aria-pressed={advanced === Boolean(i)}
+              disabled={locked}
+              onClick={() => void rec.changeMode(Boolean(i))}
+              title={i ? 'Combine windows and switch scenes' : 'Capture one display or window'}
+            >
+              {mode}
+            </button>
+          ))}
+        </div>
+      </div>
       <button
         className="source-button"
         disabled={locked}
         onClick={select}
-        aria-label="Choose screen or window"
-        title={source.name}
+        aria-label={label}
+        title={advanced && configured ? plan.sources.map((s) => s.name).join(' · ') : name}
       >
         <InputIcon size={19} />
-        <span className="grow">{source.name}</span>
+        <span className="grow">{name}</span>
+        {advanced && configured && (
+          <small>
+            {plan.sources.length} window{plan.sources.length === 1 ? '' : 's'}
+          </small>
+        )}
         <CaretDownIcon size={14} weight="bold" />
       </button>
       <div className="video-settings">
@@ -241,7 +276,7 @@ function MainAction({ rec }: { rec: Recorder }) {
   return (
     <button
       className={`record ${recording ? 'stop' : ''}`}
-      disabled={rec.busy}
+      disabled={rec.busy || (rec.advanced && !rec.configured)}
       onClick={() => (recording ? void rec.stop() : void rec.open(true))}
     >
       {rec.busy ? (
@@ -274,46 +309,58 @@ function Timer({ rec }: { rec: Recorder }) {
 export function Mini({ rec }: { rec: Recorder }) {
   const mic = rec.preview?.microphone
   return (
-    <main className="mini">
-      <DotsSixVerticalIcon className="grip" />
-      <div className="mini-status">
-        <Timer rec={rec} />
-        {rec.relay?.phase === 'error' || rec.warning ? (
-          <span className="mini-error">Check inputs or T3</span>
-        ) : (
-          rec.live && <span className="mini-live">Live to T3 · {rec.relay?.sent || 0} sent</span>
+    <main className="mini-studio">
+      <div className="mini">
+        <DotsSixVerticalIcon className="grip" />
+        <div className="mini-status">
+          <Timer rec={rec} />
+          {rec.agent ? (
+            <span className="mini-live">Agent recording</span>
+          ) : rec.relay?.phase === 'error' || rec.warning ? (
+            <span className="mini-error">Check inputs or T3</span>
+          ) : (
+            rec.live && <span className="mini-live">Live to T3 · {rec.relay?.sent || 0} sent</span>
+          )}
+        </div>
+        <DrawButton rec={rec} mini />
+        {mic && (
+          <button
+            className="icon"
+            aria-label="Toggle microphone"
+            aria-pressed={!rec.muted.microphone}
+            onClick={() => rec.toggleAudio('microphone')}
+          >
+            {rec.muted.microphone ? <MicrophoneSlashIcon /> : <MicrophoneIcon />}
+          </button>
         )}
-      </div>
-      <DrawButton rec={rec} mini />
-      {mic && (
+        <Pause rec={rec} />
+        <button className="record stop" aria-label="Stop recording" onClick={() => void rec.stop()}>
+          <SquareIcon weight="fill" size={14} />
+          Stop
+        </button>
         <button
           className="icon"
-          aria-label="Toggle microphone"
-          aria-pressed={!rec.muted.microphone}
-          onClick={() => rec.toggleAudio('microphone')}
+          onClick={() => void rec.minimize(false)}
+          title="Expand studio"
+          aria-label="Expand studio"
         >
-          {rec.muted.microphone ? <MicrophoneSlashIcon /> : <MicrophoneIcon />}
+          <CornersOutIcon />
         </button>
-      )}
-      <Pause rec={rec} />
-      <button className="record stop" aria-label="Stop recording" onClick={() => void rec.stop()}>
-        <SquareIcon weight="fill" size={14} />
-        Stop
-      </button>
-      <button
-        className="icon"
-        onClick={() => void rec.minimize(false)}
-        title="Expand studio"
-        aria-label="Expand studio"
-      >
-        <CornersOutIcon />
-      </button>
+      </div>
+      {rec.advanced && rec.configured && <SceneStrip rec={rec} mini />}
     </main>
   )
 }
 
 function DeliveryMode({ rec, open, info }: { rec: Recorder; open: () => void; info: StudioInfo }) {
   const { live, relay, locked, recording } = rec
+  if (rec.agent)
+    return (
+      <div className="mode-copy">
+        <strong>Local capture</strong>
+        <p>Audio and live sharing are off for this recording.</p>
+      </div>
+    )
   if (relay?.phase === 'error' && recording) {
     return <Notice>Live clips stopped. {relay.reason} Your local recording continues.</Notice>
   }
@@ -378,13 +425,14 @@ export function Studio({
   const [wide, setWide] = useState(false)
   const [ratio, setRatio] = useState(0)
   const expanded = wide || rec.drawing
-  const live = Boolean(rec.live && recording && rec.relay?.phase !== 'error')
+  const live = Boolean(!rec.agent && rec.live && recording && rec.relay?.phase !== 'error')
+  const setup = rec.advanced && !rec.configured
   const caption = {
     idle: 'Standby',
     opening: 'Connecting',
     preview: 'Preview',
     starting: 'Starting',
-    recording: live ? 'Live to T3' : 'Recording',
+    recording: rec.agent ? 'Agent recording' : live ? 'Live to T3' : 'Recording',
     paused: 'Paused',
     saving: 'Saving',
   }[phase]
@@ -466,6 +514,11 @@ export function Studio({
                   <Spinner />
                   {phase === 'saving' ? 'Finishing video' : 'Connecting inputs'}
                 </div>
+              ) : setup ? (
+                <button className="preview-btn" onClick={select}>
+                  <FilmSlateIcon size={20} />
+                  {rec.plan.sources.length ? 'Reconnect windows' : 'Choose windows'}
+                </button>
               ) : (
                 <button className="preview-btn" onClick={() => void rec.open(false)}>
                   <EyeIcon size={20} />
@@ -489,6 +542,7 @@ export function Studio({
           )}
         </div>
 
+        {rec.advanced && rec.configured && <SceneStrip rec={rec} />}
         <div className="transport">
           <Timer rec={rec} />
           <div className="transport-actions">

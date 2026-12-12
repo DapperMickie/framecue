@@ -2,6 +2,7 @@ import { app, BrowserWindow, globalShortcut, Menu, nativeImage, Tray } from 'ele
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { defaultShortcut, drawingShortcut, shortcutChoices, shortcutParts } from '../shared/shortcuts'
+import type { SceneCommand } from '../shared/bridge'
 
 const mac = process.platform === 'darwin'
 const preferences = () => join(app.getPath('userData'), 'controls.json')
@@ -13,11 +14,13 @@ export class Hotkeys {
   private stay = false
   private lastPress = 0
   private drawKey = ''
+  private sceneKeys: string[] = []
 
   constructor(
     private readonly win: BrowserWindow,
     private readonly toggle: () => void,
     private readonly draw: () => void,
+    private readonly switchScene: (scene: SceneCommand) => void,
   ) {}
 
   get shortcut() {
@@ -25,6 +28,9 @@ export class Hotkeys {
   }
   get drawingShortcut() {
     return this.drawKey
+  }
+  get sceneShortcuts() {
+    return this.sceneKeys
   }
   get available() {
     return !!this.tray
@@ -114,8 +120,24 @@ export class Hotkeys {
     )
   }
 
-  recording(active: boolean) {
+  recording(active: boolean, count = 0) {
     this.recorded = active
+    for (const key of this.sceneKeys) globalShortcut.unregister(key)
+    this.sceneKeys = []
+    if (active && Number.isSafeInteger(count) && count > 1) {
+      const bind = (suffix: string, scene: SceneCommand) => {
+        const key = 'Control+Shift+' + suffix
+        if (key === this.key.replace('CommandOrControl', 'Control')) return
+        try {
+          if (globalShortcut.register(key, () => this.switchScene(scene))) this.sceneKeys.push(key)
+        } catch {
+          /* The scene buttons remain available when a key is in use. */
+        }
+      }
+      bind('PageUp', 'previous')
+      bind('PageDown', 'next')
+      for (let i = 0; i < Math.min(9, count); i++) bind(String(i + 1), i)
+    }
     if (this.drawKey) globalShortcut.unregister(this.drawKey)
     this.drawKey = ''
     if (active) {

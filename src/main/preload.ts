@@ -30,8 +30,8 @@ const bridge: StudioBridge = {
   startAudio: (id, keys) => invoke('startAudio', id, keys),
   readAudio: (id) => invoke('readAudio', id),
   stopAudio: (id) => invoke('stopAudio', id),
-  selectSource: (id, audio) => invoke('selectSource', id, audio),
-  begin: (meta) => invoke('begin', meta),
+  selectSource: (id, audio, batch) => invoke('selectSource', id, audio, batch),
+  begin: (meta, sceneCount) => invoke('begin', meta, sceneCount),
   append: (id, sequence, bytes) => invoke('append', id, sequence, bytes),
   finish: (id, duration) => invoke('finish', id, duration),
   abort: (id) => invoke('abort', id),
@@ -53,6 +53,9 @@ const bridge: StudioBridge = {
   stopLive: () => invoke('stopLive'),
   window: (action) => invoke('window', action),
   onCommand: (fn) => listen('studio-command', fn),
+  onAgent: (fn) => listen('studio-agent', fn),
+  setAgent: (enabled) => invoke('setAgent', enabled),
+  answerAgent: (id, result, error) => invoke('answerAgent', id, result, error),
   onRelay: (fn) => listen('studio-relay', fn),
 }
 contextBridge.exposeInMainWorld('studio', bridge)

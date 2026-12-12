@@ -20,6 +20,8 @@ import { Settings, SourceChooser } from './Setup'
 import { AdvancedAudio } from './AdvancedAudio'
 import { Mini, Studio } from './Studio'
 import { useRecorder } from './useRecorder'
+import { SceneEditor } from './scenes/SceneEditor'
+import { runAgent } from './agent'
 import logo from './art/framecue.svg'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
@@ -30,7 +32,7 @@ import './mixer.css'
 import './settings.css'
 
 type View = 'studio' | 'library' | 'review'
-type Dialog = 'cli-settings' | 'mixer' | 'source' | 'settings' | 'live' | 'import' | null
+type Dialog = 'scenes' | 'cli-settings' | 'mixer' | 'source' | 'settings' | 'live' | 'import' | null
 
 function Framecue({ initial }: { initial: StudioInfo }) {
   const [info, setInfo] = useState(initial)
@@ -74,7 +76,23 @@ function Framecue({ initial }: { initial: StudioInfo }) {
   })
 
   useEffect(() =>
+    window.studio.onAgent(({ id, command }) => {
+      void runAgent(recorder, command, !!(busy || modal || quick), () => {
+        setView('studio')
+        setClip(undefined)
+      }).then(
+        (result) => window.studio.answerAgent(id, result),
+        (error) => window.studio.answerAgent(id, null, messageOf(error)),
+      )
+    }),
+  )
+
+  useEffect(() =>
     window.studio.onCommand((command) => {
+      if (typeof command === 'object') {
+        recorder.switchScene(command.scene)
+        return
+      }
       if (command === 'draw') {
         show(null)
         void recorder.toggleDrawing()
@@ -198,7 +216,12 @@ function Framecue({ initial }: { initial: StudioInfo }) {
           <Studio
             rec={recorder}
             info={info}
-            select={() => show('source')}
+            select={() => {
+              if (recorder.advanced) {
+                void recorder.closePreview()
+                show('scenes')
+              } else show('source')
+            }}
             openLive={() => show('live')}
             openMixer={() => show('mixer')}
             settings={settings}
@@ -232,6 +255,17 @@ function Framecue({ initial }: { initial: StudioInfo }) {
         )}
 
         {modal === 'mixer' && <AdvancedAudio info={info} rec={recorder} close={close} />}
+        {modal === 'scenes' && (
+          <SceneEditor
+            initial={recorder.plan}
+            portal={info.usePortal}
+            close={close}
+            apply={(value) => {
+              recorder.applyPlan(value)
+              close()
+            }}
+          />
+        )}
         {modal === 'source' && (
           <SourceChooser
             current={recorder.source}

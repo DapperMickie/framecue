@@ -23,3 +23,4 @@ native/audio/out/
 media-settings.json
 t3-paths.json
 __pycache__/
+agent-endpoint.json
