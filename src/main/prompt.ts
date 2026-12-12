@@ -1,4 +1,5 @@
 import type { Clip } from '../shared/types'
+import { basename } from 'node:path'
 import { elapsed } from '../shared/format'
 
 export const MAX_NOTE = 6000
@@ -9,9 +10,11 @@ export function cleanNote(note: unknown): string {
   return note.trim()
 }
 
-function instructions(audio: boolean) {
+function instructions(audio: boolean, upload = false) {
   return [
-    'Use Video Understanding to inspect the local WebM recording.',
+    upload
+      ? 'Use Video Understanding to inspect the attached WebM recording.'
+      : 'Use Video Understanding to inspect the local WebM recording.',
     audio
       ? 'Listen to the audio while examining the frames. Match my narration to the actions on screen and revisit unclear moments.'
       : 'Examine the frames in order. This recording has no audio input.',
@@ -20,15 +23,15 @@ function instructions(audio: boolean) {
   ].join(' ')
 }
 
-export function recordingPrompt(clip: Clip, paths: string[], note: string): string {
+export function recordingPrompt(clip: Clip, paths: string[], note: string, upload = false): string {
   if (!paths.length) throw new Error('There is no playable recording to send.')
   const context =
     paths.length === 1
       ? 'Recording'
       : `Recording split into ${paths.length} consecutive parts. Review in order`
   return [
-    instructions(clip.microphone || clip.systemAudio),
-    `${context} (${elapsed(clip.durationMs)})\n${paths.join('\n')}`,
+    instructions(clip.microphone || clip.systemAudio, upload),
+    `${context} (${elapsed(clip.durationMs)})\n${paths.map((path) => (upload ? basename(path) : path)).join('\n')}`,
     cleanNote(note) ||
       'Help me with the task I describe in this walkthrough. If no request is clear, summarize the key moments with timestamps and ask what I want to do next.',
   ].join('\n\n')
@@ -37,15 +40,17 @@ export function recordingPrompt(clip: Clip, paths: string[], note: string): stri
 export function livePrompt(input: {
   audio: boolean
   path: string
+  attachments?: string[]
   number: number
   offsetSeconds: number
   note: string
   last: boolean
 }): string {
   const label = input.last ? 'Final clip' : 'Live clip'
+  const media = input.attachments?.map((path) => basename(path)).join('\n') ?? input.path
   return [
-    `${label} ${input.number} from my walkthrough, starting around ${elapsed(input.offsetSeconds * 1000)}.\n${input.path}`,
-    instructions(input.audio),
+    `${label} ${input.number} from my walkthrough, starting around ${elapsed(input.offsetSeconds * 1000)}.\n${media}`,
+    instructions(input.audio, !!input.attachments),
     cleanNote(input.note) ||
       'Track what I am demonstrating. Briefly flag relevant problems or help with the task I describe.',
     input.last

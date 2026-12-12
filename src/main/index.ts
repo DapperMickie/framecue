@@ -26,7 +26,7 @@ import { RecordingLibrary } from './library'
 import { AppAudio } from './app-audio'
 import { Importer } from './importer'
 import { Hotkeys } from './hotkeys'
-import { SendHistory } from './history'
+import { profileKey } from './history'
 import { networks } from './phone'
 import { LiveRelay, removeLiveParts } from './live'
 import {
@@ -41,6 +41,8 @@ import {
 import { cleanNote, recordingPrompt } from './prompt'
 import { SourcePicker, supportSystemAudio, usePortal } from './sources'
 import { desktopThreadLink, T3Client } from './t3'
+import { Connections } from './t3/connection'
+import { checkedEnvironment, Destinations } from './t3/destinations'
 import { videoResponse } from './video'
 import { createStudio, WindowControls } from './window'
 
@@ -69,8 +71,10 @@ function targetOf(value: T3Target): T3Target {
   if (!value || typeof value.projectId !== 'string' || !value.projectId)
     throw new Error('Choose a project.')
   const { projectId } = value
+  const environment =
+    value.environmentId === undefined ? {} : { environmentId: checkedEnvironment(value.environmentId) }
   if (value.kind === 'existing' && typeof value.threadId === 'string' && value.threadId)
-    return { kind: 'existing', projectId, threadId: value.threadId }
+    return { kind: 'existing', projectId, threadId: value.threadId, ...environment }
   if (value.kind === 'new' && typeof value.title === 'string' && value.title.length <= 160) {
     const { provider, model, options } = value
     if (
@@ -83,7 +87,7 @@ function targetOf(value: T3Target): T3Target {
           Object.keys(options).length > 16))
     )
       throw new Error('Choose a valid model and options.')
-    return { kind: 'new', projectId, title: value.title, provider, model, options }
+    return { kind: 'new', projectId, title: value.title, provider, model, options, ...environment }
   }
   throw new Error('Choose a thread or create a new one.')
 }
@@ -126,7 +130,14 @@ async function start() {
   let { directory, ffmpegPath, audioPath, audio, library } = media(files)
   let paths = await readPaths()
   let client = new T3Client(paths)
-  let history = new SendHistory(app.getPath('userData'), paths)
+  function createDestinations() {
+    const data = app.getPath('userData')
+    const connections = new Connections(join(data, 't3', profileKey(paths)), (url) =>
+      shell.openExternal(url),
+    )
+    return new Destinations(data, paths, client, connections)
+  }
+  let destinations = createDestinations()
   let active: string | undefined
   let quitting = false
   let closing = false
@@ -144,7 +155,10 @@ async function start() {
     if (isMainFrame && !isSameDocument) audio.stop()
   })
   win.on('closed', () => audio.stop())
-  app.on('will-quit', () => audio.stop())
+  app.on('will-quit', () => {
+    audio.stop()
+    void destinations.close().catch(() => undefined)
+  })
   let importer = new Importer(win, library, ffmpegPath)
   const handle = hostCommands(win)
   const command = (action: RecorderCommand) => {
@@ -162,13 +176,6 @@ async function start() {
   app.on('before-quit', () => {
     quitting = true
   })
-
-  async function sendToT3(target: T3Target, text: string, signal?: AbortSignal) {
-    const profile = history
-    const receipt = await client.send(target, text, signal)
-    if (receipt.status !== 'answered') await profile.remember(target, receipt)
-    return receipt
-  }
 
   if (mac) {
     Menu.setApplicationMenu(
@@ -213,7 +220,20 @@ async function start() {
   handle('info', async () => studioInfo())
   handle('shortcut', (key) => hotkeys.rebind(key))
   handle('keepRunning', (keep) => hotkeys.setKeepRunning(keep))
-  handle('history', () => history.read())
+  handle('history', (id) => destinations.history(id))
+  handle('environments', () => destinations.environments())
+  handle('connectEnvironment', async (id) => {
+    assertIdle()
+    const activeProfile = destinations
+    await activeProfile.connect(id)
+    if (activeProfile !== destinations)
+      throw new Error('T3 profile changed. Choose an environment again.')
+  })
+  handle('disconnectEnvironment', async (id) => {
+    assertIdle()
+    if (armed?.target.environmentId === id) armed = undefined
+    await destinations.disconnect(id)
+  })
   handle('fit', async (height) => controls.fit(height))
   handle('window', async (action) => {
     if (action === 'dismiss' && !active && hotkeys.keepRunning && hotkeys.shortcut) {
@@ -281,7 +301,7 @@ async function start() {
         ffmpegPath,
         config,
         audio: meta.microphone || meta.systemAudio,
-        send: sendToT3,
+        send: (target, text, signal, files) => destinations.send(target, text, signal, files),
         report: (state) => {
           if (active === id) report(state)
         },
@@ -335,13 +355,13 @@ async function start() {
       if (error) throw new Error(error)
     }
   })
-  handle('projects', () => client.projects())
+  handle('projects', (id) => destinations.projects(id))
   handle('openThread', async (link) => {
     const url = desktopThreadLink(link)
     if (!url) throw new Error('This T3 thread link is invalid.')
     await shell.openExternal(url)
   })
-  handle('threads', (projectId) => client.threads(projectId))
+  handle('threads', (projectId, id) => destinations.threads(projectId, id))
   function assertIdle() {
     if (active || delivery || importer.busy || configuring)
       throw new Error('Finish the current operation first.')
@@ -361,7 +381,9 @@ async function start() {
     try {
       paths = await savePaths(draft)
       client = new T3Client(paths)
-      history = new SendHistory(app.getPath('userData'), paths)
+      const old = destinations
+      destinations = createDestinations()
+      await old.close().catch(() => undefined)
       armed = undefined
       return paths
     } finally {
@@ -394,9 +416,10 @@ async function start() {
     delivery = true
     try {
       const clip = await library.get(id)
-      const parts = await library.deliveryParts(id)
-      const prompt = recordingPrompt(clip, parts, note)
-      if (target) return await sendToT3(target, prompt)
+      const upload = target?.environmentId !== undefined
+      const parts = await library.deliveryParts(id, upload)
+      const prompt = recordingPrompt(clip, parts, note, upload)
+      if (target) return await destinations.send(target, prompt, undefined, parts)
       await clipboard.writeText(prompt)
       return parts.length
     } finally {

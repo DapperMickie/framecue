@@ -8,6 +8,7 @@ import {
   CopyIcon,
   PaperPlaneTiltIcon,
   TerminalWindowIcon,
+  UploadSimpleIcon,
 } from './icons'
 import { argumentPreview } from '../shared/commands'
 import type { CliPreview, LiveConfig, RelayState } from '../shared/bridge'
@@ -144,6 +145,7 @@ export function LiveSetup({
   const d = useDestinations()
   const [note, setNote] = useState('')
   const [seconds, setSeconds] = useState<LiveConfig['seconds']>(60)
+  const remote = d.environment
   return (
     <Modal
       title="Live clips to T3 Code"
@@ -167,12 +169,20 @@ export function LiveSetup({
         <Note
           value={note}
           change={setNote}
-          target={d.eligible ? () => d.getTarget(defaultTitle()) : undefined}
+          target={d.eligible && !d.environmentId ? () => d.getTarget(defaultTitle()) : undefined}
           settings={settings}
         />
-        <p className="fine">
-          Each clip starts or queues a T3 turn and can use your provider’s allowance. Your AI may upload
-          clips to analyze them. Only share content you have permission to send.
+        <p className="fine live-disclosure">
+          {d.environmentId ? (
+            <>
+              Starting your next recording uploads each clip, including recorded audio, to{' '}
+              <bdi>{remote?.host || 'the selected environment'}</bdi>.{' '}
+            </>
+          ) : (
+            <>Your AI may upload clips to analyze them. </>
+          )}
+          Each clip starts or queues a T3 turn and can use your provider’s allowance. Only share content
+          you have permission to send.
         </p>
         <button
           className="primary full"
@@ -182,12 +192,14 @@ export function LiveSetup({
               seconds,
               note,
               target: d.getTarget(defaultTitle()),
-              label: d.project?.name + ' · ' + (d.selected?.title || 'New thread'),
+              label: [remote?.label, d.project?.name, d.selected?.title || 'New thread']
+                .filter(Boolean)
+                .join(' · '),
             })
           }
         >
           <BroadcastIcon />
-          Enable for next recording
+          {d.environmentId ? 'Enable live uploads' : 'Enable for next recording'}
         </button>
       </div>
     </Modal>
@@ -240,9 +252,14 @@ export function Delivery({
   const [another, setAnother] = useState(false)
   const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(copyTimer.current), [])
+  useEffect(() => setError(''), [d.environmentId])
 
   const liveDone = !another && relay?.phase === 'complete' && relay.sent > 0
+  const remote = Boolean(d.environmentId)
+  const sendLabel = remote ? 'Upload to T3 Code' : 'Send to T3 Code'
   useEffect(() => {
+    // The local send shortcut must never upload a video to another computer.
+    if (remote) return
     function submit(event: KeyboardEvent) {
       if (
         event.key !== 'Enter' ||
@@ -288,6 +305,8 @@ export function Delivery({
 
   if (sent || liveDone) {
     const link = sent ? sent.link : relay?.link
+    const destination = sent ? (sent.environmentId ?? d.environmentId) : relay?.environmentId
+    const host = d.linked.find((entry) => entry.id === destination)?.host
     return (
       <aside className="destination success">
         <CheckCircleIcon size={46} weight="duotone" />
@@ -304,10 +323,22 @@ export function Delivery({
           </strong>
         )}
         <p>
-          {liveDone
-            ? `${relay.sent} clip${relay.sent === 1 ? '' : 's'} sent to the same thread.`
-            : 'The thread received a prompt with the local recording path.'}{' '}
-          Keep the video here while the AI reviews it.
+          {destination ? (
+            <>
+              {liveDone
+                ? `${relay.sent} clip${relay.sent === 1 ? '' : 's'} uploaded`
+                : 'Recording uploaded'}{' '}
+              to <bdi>{host || 'the linked environment'}</bdi> and attached to the thread. Deleting your
+              local copy won’t remove the upload.
+            </>
+          ) : (
+            <>
+              {liveDone
+                ? `${relay.sent} clip${relay.sent === 1 ? '' : 's'} sent to the same thread.`
+                : 'The thread received a prompt with the local recording path.'}{' '}
+              Keep the video here while the AI reviews it.
+            </>
+          )}
         </p>
         {sent?.status === 'answered' && (
           <Notice>
@@ -351,7 +382,7 @@ export function Delivery({
         <TargetFields d={d} settings={settings} />
         <Note
           value={note}
-          target={d.eligible ? () => d.getTarget(clip.title) : undefined}
+          target={d.eligible && !remote ? () => d.getTarget(clip.title) : undefined}
           settings={settings}
           change={(v) => {
             setNote(v)
@@ -362,30 +393,51 @@ export function Delivery({
         <p className="fine send-info">
           <InfoIcon size={16} aria-hidden="true" />
           <span>
-            Shares the local path for {clip.microphone || clip.systemAudio ? 'video and audio' : 'video'}{' '}
-            review. Your AI provider may upload the recording.
+            {remote ? (
+              <>
+                Uploads the recording, including any audio, to{' '}
+                <bdi>{d.environment?.host || 'the selected environment'}</bdi>. Copy prompt uses only the
+                local file path.
+              </>
+            ) : (
+              <>
+                Shares the local path for{' '}
+                {clip.microphone || clip.systemAudio ? 'video and audio' : 'video'} review. Your AI
+                provider may upload the recording.
+              </>
+            )}
           </span>
         </p>
         <div className="delivery-actions">
           <button
             className="primary full"
             disabled={!d.eligible}
-            title="Send to T3 Code (Ctrl or Cmd + Enter)"
+            title={
+              remote
+                ? 'Upload recording to ' + (d.environment?.host || 'the selected environment')
+                : 'Send to T3 Code (Ctrl or Cmd + Enter)'
+            }
             onClick={() => void doAction('send')}
           >
             {action === 'send' ? (
               <>
                 <Spinner />
-                Sending…
+                {remote ? 'Uploading…' : 'Sending…'}
               </>
             ) : (
               <>
-                <PaperPlaneTiltIcon weight="fill" size={17} />
-                Send to T3 Code
-                <kbd aria-hidden="true" className="send-key">
-                  <span>Ctrl</span>
-                  <span>⌘</span> ↵
-                </kbd>
+                {remote ? (
+                  <UploadSimpleIcon size={17} />
+                ) : (
+                  <PaperPlaneTiltIcon weight="fill" size={17} />
+                )}
+                {sendLabel}
+                {!remote && (
+                  <kbd aria-hidden="true" className="send-key">
+                    <span>Ctrl</span>
+                    <span>⌘</span> ↵
+                  </kbd>
+                )}
               </>
             )}
           </button>

@@ -9,6 +9,7 @@ import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { mockT3 } from './fixtures/cli'
+import { simulateLinkedHost } from './fixtures/linked'
 import { nativeTestWindow, syntheticWindow } from './fixtures/desktop'
 import { receivePhone } from '../src/main/phone'
 
@@ -577,6 +578,102 @@ test('global shortcut works while hidden, pops up after stop, remembers last des
   await expect(page.locator('.quick-head')).toHaveCount(0)
   await expect.poll(() => page.evaluate(async () => (await window.studio.list()).length)).toBe(3)
   expect(await t3.messages()).toHaveLength(2)
+})
+
+test('linked environment signs in, uploads the actual recording, scopes history and keeps local CLI independent', async ({
+  studio,
+}) => {
+  const { app, page, t3 } = studio
+  const exchange = await simulateLinkedHost(app, page)
+  const link = {
+    environmentId: 'linked-studio',
+    label: 'Studio Mac',
+    urls: ['https://studio.example.invalid'],
+    access: 'auto',
+    status: 'reachable',
+  }
+  await t3.setLinks([
+    link,
+    { ...link, environmentId: 'offline', label: 'Build server', status: 'unreachable' },
+  ])
+  await setup(page)
+  const toggle = () =>
+    app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((w) => w.webContents.getURL().startsWith('file:'))!
+        .webContents.send('studio-command', 'toggle')
+    })
+  const take = async () => {
+    await toggle()
+    await expect(button(page, 'Stop recording')).toBeVisible()
+    await expect(page.locator('.timer')).not.toHaveText('00:00:00')
+    await toggle()
+    await expect(page.locator('.quick-head')).toBeVisible()
+  }
+  await take()
+  const picker = page.locator('#environment')
+  await expect(picker).toHaveValue('')
+  await picker.selectOption('offline')
+  await expect(button(page, 'Upload to T3 Code')).toBeDisabled()
+  await expect(page.getByText(/environment is offline/)).toBeVisible()
+  await picker.selectOption('linked-studio')
+  await expect(button(page, 'Sign in with T3')).toBeVisible()
+  await expect(page.getByText('View command')).toHaveCount(0)
+  expect((await exchange()).signIns).toBe(0)
+  await button(page, 'Sign in with T3').click()
+  await expect(button(page, 'Disconnect')).toBeVisible()
+  await expect(page.locator('#project option:checked')).toHaveText('Web storefront')
+  const upload = button(page, 'Upload to T3 Code')
+  await expect(upload).toBeEnabled()
+  await page.getByLabel('Effort').selectOption('high')
+  await page.getByLabel('Instructions').fill('Review the checkout.')
+  await page.keyboard.press('Control+Enter')
+  expect((await exchange()).uploads).toEqual([])
+  await capture(page, 'quick-environment')
+  await upload.click()
+  await expect(page.getByText('Sent to T3 Code')).toBeVisible()
+  const [clip] = await page.evaluate(() => window.studio.list())
+  const first = await exchange()
+  expect(first.signIns).toBe(1)
+  expect(first.uploads).toEqual([{ length: clip.sizeBytes, header: [26, 69, 223, 163] }])
+  expect(first.messages).toHaveLength(1)
+  expect(first.messages[0]).toMatchObject({
+    tool: 't3_thread_launch',
+    args: {
+      projectId: 'p-main',
+      modelSelection: { model: 'gpt-6.3-astra', options: { reasoningEffort: 'high' } },
+      attachments: [{ id: 'part-0', sizeBytes: clip.sizeBytes, mimeType: 'video/webm' }],
+    },
+  })
+  expect(first.messages[0].args.message).toContain('Review the checkout.')
+  expect(JSON.stringify(first.messages)).not.toContain('Local videos')
+  expect(await t3.messages()).toEqual([])
+  await button(page, 'Done').click()
+  await take()
+  await expect(picker).toHaveValue('linked-studio')
+  await expect(button(page, 'Last thread')).toHaveAttribute('aria-pressed', 'true')
+  await button(page, 'Existing thread').click()
+  await expect(page.locator('#thread option[value=pending]')).toBeDisabled()
+  await page.locator('#thread').selectOption('remote-thread')
+  await upload.click()
+  await expect(page.getByText('Sent to T3 Code')).toBeVisible()
+  expect((await exchange()).messages[1]).toMatchObject({
+    tool: 't3_thread_send_attachments',
+    args: { threadId: 'remote-thread' },
+  })
+  await button(page, 'Share full recording again').click()
+  await picker.selectOption('')
+  await expect(page.locator('#project option:checked')).toHaveText('Studio sandbox')
+  await expect(button(page, 'Last thread')).toHaveCount(0)
+  await picker.selectOption('linked-studio')
+  await button(page, 'Disconnect').click()
+  await expect(button(page, 'Sign in with T3')).toBeVisible()
+  await expect(upload).toBeDisabled()
+  await picker.selectOption('')
+  await button(page, 'Send to T3 Code').click()
+  await expect(page.getByText('Sent to T3 Code')).toBeVisible()
+  expect(await t3.messages()).toHaveLength(1)
+  expect((await exchange()).uploads).toHaveLength(2)
 })
 
 test('changing the shortcut, closing to the tray and running the registered callback', async ({

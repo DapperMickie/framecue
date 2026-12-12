@@ -157,6 +157,8 @@ export function CliSettings({
             <small>
               Optional wrapper command returning a JSON array with a projectId and name for each project.
             </small>
+            {template('environments')}
+            <small>Leave blank to turn off linked environment discovery.</small>
           </div>
         </details>
         <div className="settings-divider">
@@ -176,6 +178,8 @@ export function CliSettings({
           </span>
           {action === 'projects' && !commands.projects ? (
             <small>Read projects from the local T3 data folder.</small>
+          ) : action === 'environments' && !commands.environments ? (
+            <small>Use only this computer.</small>
           ) : (
             <Preview
               action={action}

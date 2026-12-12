@@ -1,4 +1,13 @@
-import type { CaptureBridge, Clip, T3Delivery, T3History, T3Project, T3Target, T3Thread } from './types'
+import type {
+  CaptureBridge,
+  Clip,
+  T3Delivery,
+  T3Environment,
+  T3History,
+  T3Project,
+  T3Target,
+  T3Thread,
+} from './types'
 import type { CommandTemplates } from './commands'
 import type { AppAudioBridge } from './audio'
 
@@ -13,6 +22,7 @@ export interface Source {
 
 export type LiveConfig = { target: T3Target; note: string; seconds: 30 | 60 | 120 }
 export interface RelayState {
+  environmentId?: string
   phase: 'armed' | 'active' | 'sending' | 'complete' | 'stopped' | 'error'
   sent: number
   reason?: string
@@ -61,7 +71,10 @@ export interface StudioBridge extends Omit<CaptureBridge, keyof AppAudioBridge>,
   info(): Promise<StudioInfo>
   shortcut(key: string): Promise<string>
   keepRunning(keep: boolean): Promise<boolean>
-  history(): Promise<T3History>
+  history(environmentId?: string): Promise<T3History>
+  environments(): Promise<{ linked: T3Environment[]; lastEnvironmentId?: string }>
+  connectEnvironment(id: string): Promise<void>
+  disconnectEnvironment(id: string): Promise<void>
   fit(height: number): Promise<void>
   networks(): Promise<Network[]>
   importVideo(address?: string): Promise<Clip | null>
@@ -74,8 +87,8 @@ export interface StudioBridge extends Omit<CaptureBridge, keyof AppAudioBridge>,
   reveal(id?: string): Promise<void>
   copy(id: string, note: string): Promise<number>
   openThread(link: string): Promise<void>
-  projects(): Promise<T3Project[]>
-  threads(projectId: string): Promise<T3Thread[]>
+  projects(environmentId?: string): Promise<T3Project[]>
+  threads(projectId: string, environmentId?: string): Promise<T3Thread[]>
   send(id: string, target: T3Target, note: string): Promise<T3Delivery>
   chooseSetting(key: PickerKey): Promise<string | undefined>
   previewCli(target: T3Target): Promise<CliPreview>

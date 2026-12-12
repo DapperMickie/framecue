@@ -483,6 +483,62 @@
 .target-tools .icon:hover {
   color: var(--text);
 }
+.environment-scan,
+.environment-session,
+.environment-session [role='status'] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+}
+.environment-scan .spinner,
+.environment-session .spinner {
+  width: 15px;
+  height: 15px;
+}
+.environment {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+}
+.form-stack .environment-picker {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 13px;
+}
+.environment-session {
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  min-height: 24px;
+}
+.environment-session bdi,
+.live-disclosure,
+.send-info span,
+.destination.success p {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.environment-session bdi {
+  user-select: text;
+}
+.environment-session [role='status'] {
+  flex: none;
+}
+.environment-session .quiet {
+  font-size: 12px;
+  padding: 4px 6px;
+  margin-right: -6px;
+  gap: 5px;
+}
+.environment-session .environment-connect {
+  color: #a7c4ff;
+}
+.destination,
+.app.quick {
+  scroll-padding-bottom: 80px;
+}
 .thread-modes {
   min-width: 0;
 }
@@ -576,6 +632,7 @@
 }
 .note-field label {
   justify-content: space-between;
+  gap: 6px;
 }
 .note-field label .muted {
   font-size: 12px;

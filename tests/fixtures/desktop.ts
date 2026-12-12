@@ -87,6 +87,16 @@ async function installWindow(app: ElectronApplication, native: boolean) {
         if (!testWindow.isDestroyed()) testWindow.destroy()
       })
       await testWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+      if (process.platform === 'win32' && !native) {
+        // Hidden windows on Windows can stop receiving compositor ticks for
+        // CSS-only motion. Move the test bar in layout to keep generating frames.
+        await testWindow.webContents.executeJavaScript(`{
+          const bar = document.querySelector('div')
+          bar.style.animation = 'none'
+          let n = 0
+          setInterval(() => { bar.style.marginLeft = (++n % 95) + 'vw' }, 50)
+        }`)
+      }
       if (process.platform === 'linux') {
         // Give X11 a backing surface for the hidden pattern even without a window manager.
         testWindow.setBounds({ x: 0, y: 0, width: 800, height: 450 })

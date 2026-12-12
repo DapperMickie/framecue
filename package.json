@@ -2,7 +2,7 @@
   "name": "framecue",
   "productName": "Framecue",
   "desktopName": "studio.framecue.desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Record your screen and voice, then bring the walkthrough into a local T3 Code thread.",
   "author": "Framecue",
   "private": true,
@@ -26,6 +26,7 @@
   "devDependencies": {
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/geist-mono": "^5.3.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@noble/ciphers": "^2.5.0",
     "@phosphor-icons/react": "^2.1.10",
     "@playwright/test": "^1.66.0",

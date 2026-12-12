@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path'
 
 // Keep well below the 512 MB per-file Video Understanding limit.
 export const MAX_PART_BYTES = 500_000_000
+// T3's upload endpoint allows 50 MiB per file. Local prompts can use larger files.
+export const MAX_UPLOAD_BYTES = 50_000_000
 
 export async function inspect(path: string) {
   try {

@@ -3,6 +3,7 @@
 // cannot change the layout of the command or introduce switches.
 export const defaultCommands = {
   projects: '',
+  environments: 'environment list --json',
   list: 'thread list --project {project} --json',
   start: 'thread start {project} - --title {title} --json {modelFlags}',
   send: 'thread send {thread} - --json',
@@ -17,10 +18,11 @@ export type CommandFields = {
   modelFlags?: string[]
 }
 
-export const operations: Operation[] = ['list', 'start', 'send', 'projects']
+export const operations: Operation[] = ['list', 'start', 'send', 'projects', 'environments']
 
 export const commandLabels: Record<Operation, string> = {
   projects: 'List projects',
+  environments: 'List linked environments',
   list: 'List threads',
   start: 'Start a new thread',
   send: 'Send to a thread',
@@ -28,6 +30,7 @@ export const commandLabels: Record<Operation, string> = {
 
 const allowed: Record<Operation, string[]> = {
   projects: [],
+  environments: [],
   list: ['project'],
   start: ['project', 'title', 'modelFlags'],
   send: ['thread', 'project'],
@@ -94,7 +97,7 @@ export function commandArgs(operation: Operation, template: string, fields: Comm
     )
   }
   const destination = operation === 'send' ? 'thread' : 'project'
-  if (operation !== 'projects' && !seen.has(destination))
+  if (operation !== 'projects' && operation !== 'environments' && !seen.has(destination))
     throw new Error('Add {' + destination + '} to target the selected ' + destination + '.')
   if (operation === 'start' && fields.modelFlags?.length && !seen.has('modelFlags')) {
     throw new Error('Add {modelFlags} to the start command or choose the project default model.')
@@ -114,7 +117,8 @@ export function normalizedCommands(input?: Partial<CommandTemplates>) {
     )
       continue
     try {
-      commandArgs(operation, value, { project: 'project', thread: 'thread', title: 'Title' })
+      if (operation !== 'environments' || value !== '')
+        commandArgs(operation, value, { project: 'project', thread: 'thread', title: 'Title' })
       result[operation] = value.trim()
     } catch (reason) {
       throw new Error(

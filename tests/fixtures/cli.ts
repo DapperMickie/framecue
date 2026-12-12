@@ -31,6 +31,14 @@ const previous = fs.readFileSync(log, 'utf8').split('\\n').filter(Boolean).map(l
 const args = process.argv.slice(2)
 const [scope, action, id, source] = args
 const message = fs.readFileSync(0, 'utf8')
+if (scope === 'environment') {
+  assert.deepEqual(args,['environment','list','--json'])
+  assert.equal(message,'')
+  const file=path.join(home,'links.json')
+  console.log(fs.existsSync(file) ? fs.readFileSync(file,'utf8') : '[]')
+  process.exitCode = 0
+  return
+}
 assert.equal(scope, 'thread')
 assert.ok(args.includes('--json'))
 const value = (argv, key) => argv.includes(key) ? argv[argv.indexOf(key) + 1] : undefined
@@ -92,5 +100,6 @@ export async function mockT3(root: string) {
       .split('\n')
       .filter(Boolean)
       .map((line) => JSON.parse(line))
-  return { env, messages }
+  const setLinks = async (rows: unknown[]) => writeFile(join(home, 'links.json'), JSON.stringify(rows))
+  return { env, messages, setLinks }
 }

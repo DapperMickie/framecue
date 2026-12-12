@@ -8,6 +8,7 @@ import {
   indexWebm,
   inspect,
   MAX_PART_BYTES,
+  MAX_UPLOAD_BYTES,
   readRecord,
   splitForDelivery,
 } from './library/webm'
@@ -106,6 +107,7 @@ export class RecordingLibrary {
       raw: `${base}.partial`,
       indexed: `${base}.indexing`,
       parts: `${base}.parts`,
+      uploads: `${base}.uploads`,
     }
   }
 
@@ -376,16 +378,26 @@ export class RecordingLibrary {
     })
   }
 
-  async deliveryParts(id: string): Promise<string[]> {
+  async deliveryParts(id: string, upload = false): Promise<string[]> {
+    // Keep previously shared local paths and their contents stable when the
+    // same recording is later split for a host with a smaller attachment cap.
+    const { parts, uploads } = this.paths(id)
     return this.edit(id, (clip) =>
-      splitForDelivery(this.ffmpeg, clip.path, clip.durationMs, this.paths(id).parts, this.limit),
+      splitForDelivery(
+        this.ffmpeg,
+        clip.path,
+        clip.durationMs,
+        upload ? uploads : parts,
+        upload ? Math.min(MAX_UPLOAD_BYTES, this.limit) : this.limit,
+      ),
     )
   }
 
   async remove(id: string): Promise<void> {
     return this.edit(id, async (clip) => {
-      const { meta, raw, indexed, parts } = this.paths(id)
+      const { meta, raw, indexed, parts, uploads } = this.paths(id)
       await discardParts(parts)
+      await discardParts(uploads)
       for (const path of [raw, indexed, meta + '.tmp', clip.path, meta]) await discardFile(path)
     })
   }

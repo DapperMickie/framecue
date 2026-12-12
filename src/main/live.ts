@@ -6,8 +6,14 @@ import type { LiveConfig, RelayState } from '../shared/bridge'
 import { messageOf } from '../shared/format'
 import type { T3Delivery, T3Target } from '../shared/types'
 import { livePrompt } from './prompt'
+import { discardParts, MAX_UPLOAD_BYTES, splitForDelivery } from './library/webm'
 
-type Delivery = (target: T3Target, message: string, signal: AbortSignal) => Promise<T3Delivery>
+type Delivery = (
+  target: T3Target,
+  message: string,
+  signal: AbortSignal,
+  files: string[],
+) => Promise<T3Delivery>
 interface Options {
   directory: string
   id: string
@@ -19,6 +25,7 @@ interface Options {
 }
 
 const part = /^clip-(\d{6})\.webm$/
+const subparts = /^clip-\d{6}\.webm\.uploads$/
 
 function folder(root: string, id: string) {
   if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Error('Invalid recording ID.')
@@ -40,8 +47,9 @@ export async function removeLiveParts(root: string, id: string) {
   const files = await readdir(dir)
   for (const name of files) {
     if (part.test(name)) await unlink(join(dir, name))
+    if (subparts.test(name)) await discardParts(join(dir, name))
   }
-  if (files.every((name) => part.test(name))) await rmdir(dir)
+  if (!(await readdir(dir)).length) await rmdir(dir)
 }
 
 /**
@@ -81,6 +89,7 @@ export class LiveRelay {
       sent: this.count,
       reason: this.failure,
       link: this.link,
+      environmentId: this.target.environmentId,
       threadId: this.target.kind === 'existing' ? this.target.threadId : undefined,
     })
   }
@@ -202,17 +211,30 @@ export class LiveRelay {
         await chmod(path, 0o600)
         if (this.stopped) return
         this.notify('sending')
+        const attachments =
+          this.target.environmentId === undefined
+            ? undefined
+            : await splitForDelivery(
+                this.options.ffmpegPath,
+                path,
+                (Number(end) - Number(start)) * 1000,
+                path + '.uploads',
+                MAX_UPLOAD_BYTES,
+              )
+        if (this.stopped) return
         const result = await this.options.send(
           this.target,
           livePrompt({
             audio: this.options.audio,
             path,
+            attachments,
             number,
             offsetSeconds: Number(start),
             last,
             note: this.options.config.note,
           }),
           this.controller.signal,
+          attachments ?? [],
         )
         this.count++
         this.link = result.link ?? this.link
@@ -224,7 +246,12 @@ export class LiveRelay {
           return
         }
         // A new thread is created once. Following clips always land in the same conversation.
-        this.target = { kind: 'existing', projectId: this.target.projectId, threadId: result.threadId }
+        this.target = {
+          kind: 'existing',
+          projectId: this.target.projectId,
+          threadId: result.threadId,
+          ...(this.target.environmentId !== undefined && { environmentId: this.target.environmentId }),
+        }
         if (this.stopped) this.notify(this.failure ? 'error' : 'stopped')
         else this.notify('active')
       })

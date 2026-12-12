@@ -54,6 +54,14 @@ export interface T3Project {
   path?: string
 }
 
+export interface T3Environment {
+  id: string
+  label: string
+  host: string
+  status: 'reachable' | 'unreachable' | 'expired' | 'unsupported' | 'read-only'
+  connected: boolean
+}
+
 export interface T3Thread {
   id: string
   title: string
@@ -62,7 +70,7 @@ export interface T3Thread {
   updatedAt?: string
 }
 
-export type T3Target =
+export type T3Target = { environmentId?: string } & (
   | {
       kind: 'new'
       projectId: string
@@ -72,9 +80,11 @@ export type T3Target =
       options?: Record<string, string | boolean>
     }
   | { kind: 'existing'; projectId: string; threadId: string }
+)
 
 export interface T3Delivery {
   threadId: string
+  environmentId?: string
   title?: string
   model?: string
   status?: string
@@ -87,6 +97,7 @@ export type NewThreadSettings = Pick<
 >
 
 export interface T3History {
+  lastEnvironmentId?: string
   last?: { projectId: string; threadId: string; title: string; model?: string }
   settings?: NewThreadSettings
 }

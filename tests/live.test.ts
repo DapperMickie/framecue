@@ -13,7 +13,7 @@ import type { T3Target } from '../src/shared/types'
 
 const binary = ffmpegStatic ?? 'ffmpeg'
 type Options = ConstructorParameters<typeof LiveRelay>[0]
-type Call = { target: T3Target; prompt: string; signal: AbortSignal }
+type Call = { target: T3Target; prompt: string; signal: AbortSignal; files: string[] }
 const newThread: T3Target = { kind: 'new', projectId: 'project', title: 'Review the UI' }
 const thread: T3Target = { kind: 'existing', projectId: 'project', threadId: 'destination' }
 
@@ -98,9 +98,9 @@ async function harness(
     ffmpegPath: overrides.ffmpegPath ?? binary,
     config: overrides.config ?? { target: newThread, seconds: 30, note: 'Look for flicker.' },
     audio: overrides.audio ?? true,
-    send: async (target, prompt, signal) => {
-      calls.push({ target, prompt, signal })
-      if (overrides.send) return overrides.send(target, prompt, signal)
+    send: async (target, prompt, signal, files) => {
+      calls.push({ target, prompt, signal, files })
+      if (overrides.send) return overrides.send(target, prompt, signal, files)
       return { threadId: 'destination' }
     },
     report: (state) => {
@@ -160,6 +160,28 @@ test('live mode sends a closed, playable clip before EOF and follows up in the s
   await removeLiveParts(directory, id)
   await removeLiveParts(directory, id)
   await assert.rejects(stat(folder), { code: 'ENOENT' })
+})
+
+test('live uploads keep the chosen environment on every clip and never put local paths in prompts', async (t) => {
+  const environmentId = 'mock-linked'
+  const { folder, relay, calls, states } = await harness(t, {
+    config: { target: { ...newThread, environmentId }, seconds: 30, note: 'Review this' },
+  })
+  await relay.start()
+  relay.write(video())
+  await relay.finish()
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0].target, { ...newThread, environmentId })
+  assert.deepEqual(calls[1].target, { ...thread, environmentId })
+  for (const [index, call] of calls.entries()) {
+    const name = 'clip-00000' + index + '.webm'
+    assert.deepEqual(call.files, [join(folder, name)])
+    assert.equal(call.prompt.split('\n')[1], name)
+    assert.ok(!call.prompt.includes(folder))
+    assert.match(call.prompt, /attached WebM/)
+  }
+  assert.equal(states.at(-1)?.environmentId, environmentId)
+  assert.equal(states.at(-1)?.phase, 'complete')
 })
 
 test('short silent recording sends just its final clip to the selected existing thread', async (t) => {

@@ -25,7 +25,7 @@ export function afterDelivery(prior: T3History, target: T3Target, delivery: T3De
   }
 }
 
-export function profileKey(paths: T3Paths) {
+export function profileKey(paths: T3Paths, environmentId?: string) {
   return createHash('sha256')
     .update(
       JSON.stringify([
@@ -33,6 +33,7 @@ export function profileKey(paths: T3Paths) {
         paths.cliPath || process.env.T3CODE_CLI_PATH || '',
         paths.projectDir || '',
         ...(paths.commands ? [paths.commands] : []),
+        ...(environmentId ? [{ environmentId }] : []),
       ]),
     )
     .digest('hex')
@@ -43,8 +44,8 @@ export class SendHistory {
   private snapshot?: T3History
   private readonly file: string
 
-  constructor(folder: string, paths: T3Paths) {
-    this.file = join(folder, 'send-' + profileKey(paths) + '.json')
+  constructor(folder: string, paths: T3Paths, environmentId?: string) {
+    this.file = join(folder, 'send-' + profileKey(paths, environmentId) + '.json')
   }
 
   async read(): Promise<T3History> {

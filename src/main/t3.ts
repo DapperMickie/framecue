@@ -154,6 +154,11 @@ export class T3Client {
     return this.catalog(home)
   }
 
+  async linkedEnvironments(): Promise<unknown> {
+    if (this.options.commands?.environments === '') return []
+    return runCli(await locateCli(this.options), this.args('environments'))
+  }
+
   private async destination(projectId: string) {
     const cli = await locateCli(this.options)
     const projects = await this.catalog(cli.home)
@@ -183,6 +188,7 @@ export class T3Client {
 
   /** Resolve names and substitute values without executing any launcher, including a project wrapper. */
   async preview(target: T3Target): Promise<CliPreview> {
+    if (target.environmentId !== undefined) throw new Error('Linked environments use T3 attachments.')
     const { path } = await locateCli(this.options)
     const manual = target.projectId === manualId
     const project = manual ? '.' : target.projectId
@@ -195,6 +201,7 @@ export class T3Client {
   }
 
   async send(target: T3Target, message: string, signal?: AbortSignal): Promise<T3Delivery> {
+    if (target.environmentId !== undefined) throw new Error('Choose a local T3 destination.')
     signal?.throwIfAborted()
     if (typeof message !== 'string' || !message.trim() || message.includes('\0')) {
       throw new Error('Enter a prompt before sending.')

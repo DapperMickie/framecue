@@ -2,7 +2,7 @@
 
 Framecue is a desktop screen and voice recorder for T3 Code. Leave it running while you work. Press **Ctrl + Shift + F8** once to record and again to choose a destination. Framecue saves the video before it asks where to send it.
 
-[Download Framecue 0.1.0](https://github.com/DapperMickie/framecue/releases/tag/v0.1.0) · [T3 CLI setup](docs/t3.md) · [Build from source](#build-and-test)
+[Download Framecue 0.1.1](https://github.com/DapperMickie/framecue/releases/tag/v0.1.1) · [T3 CLI setup](docs/t3.md) · [Build from source](#build-and-test)
 
 ![Framecue Studio with source, resolution, microphone and delivery controls](docs/screenshots/studio.png)
 
@@ -10,24 +10,24 @@ Framecue is a desktop screen and voice recorder for T3 Code. Leave it running wh
 
 | Platform | Launch |
 | --- | --- |
-| Windows x64 | Extract the **entire** [Windows ZIP](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Framecue-0.1.0-win-x64.zip) and run `Framecue.exe`. This preview is unsigned. |
-| macOS 13+ | Download the [Apple Silicon](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Framecue-0.1.0-mac-arm64.zip) or [Intel](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Framecue-0.1.0-mac-x64.zip) ZIP. These builds are ad-hoc signed, unnotarized and untested on a Mac. See [Mac setup](docs/macos.md). |
-| Linux x64 | Make the [AppImage](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Framecue-0.1.0-linux-x86_64.AppImage) executable and launch it. If FUSE is unavailable, use `--appimage-extract-and-run`. |
-| Android 10+ | Use the [companion test APK](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Framecue-0.1.0-android-debug.apk) or the built-in screen recorder. [Transfer the resulting MP4](mobile/android/README.md) to the desktop for T3. |
+| Windows x64 | Extract the **entire** [Windows ZIP](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Framecue-0.1.1-win-x64.zip) and run `Framecue.exe`. This preview is unsigned. |
+| macOS 13+ | Download the [Apple Silicon](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Framecue-0.1.1-mac-arm64.zip) or [Intel](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Framecue-0.1.1-mac-x64.zip) ZIP. These builds are ad-hoc signed, unnotarized and untested on a Mac. See [Mac setup](docs/macos.md). |
+| Linux x64 | Make the [AppImage](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Framecue-0.1.1-linux-x86_64.AppImage) executable and launch it. If FUSE is unavailable, use `--appimage-extract-and-run`. |
+| Android 10+ | Use the [companion test APK](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Framecue-0.1.0-android-debug.apk) or the built-in screen recorder. [Transfer the resulting MP4](mobile/android/README.md) to the desktop for T3. |
 | iPhone and iPad | Use Screen Recording in Control Center, then choose the video in Photos through [phone transfer](docs/phone.md). |
 
 The desktop apps are local test builds. This repository contains the complete source and build instructions. No developer signing credentials are included.
 
 ## Try it without recording your screen
 
-Download the [sample walkthrough](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Example-walkthrough.webm), open **Import → This computer** and choose the file. In this 13-second demo, a narrator asks what happens after a single click on a shopping bag’s plus button. Choose a test project, review the clip and send it, or copy the generated prompt into a local agent. A model that follows the screen and voice should catch the quantity jumping from 2 to 4 around 6.4 seconds. At $48 each, a single increment should have produced 3 items and $144. [Recreate the example](scripts/sample/README.md) with synthetic data.
+Download the [sample walkthrough](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Example-walkthrough.webm), open **Import → This computer** and choose the file. In this 13-second demo, a narrator asks what happens after a single click on a shopping bag’s plus button. Choose a test project, review the clip and send it, or copy the generated prompt into a local agent. A model that follows the screen and voice should catch the quantity jumping from 2 to 4 around 6.4 seconds. At $48 each, a single increment should have produced 3 items and $144. [Recreate the example](scripts/sample/README.md) with synthetic data.
 
 ## Record from your keyboard
 
 1. **Open Framecue once.** The default input is the main display with the system microphone. Change the display or choose a window in **Video source**. Use **Preview source** to check the picture and audio meters. The landscape appears only on standby. Use **Expand preview** for a larger view, then **Esc** to bring back the settings. Grant the OS permissions when prompted. On Wayland, the system picker may ask you to choose the source for each capture.
 2. **Work in your project.** With Framecue running, press **Ctrl + Shift + F8**. The recording indicator changes. Windows also shows a small floating timer by default. You can mute narration or pause during a take. The hotkey works with the studio minimized or hidden in the tray.
 3. **Press the same keys to stop.** The send window appears. Choose **Last thread** to continue the last conversation you successfully sent a recording to from this T3 profile. Use **Existing thread** for a different conversation. **New thread** lets you select the project, model, effort and model-specific options such as Fast mode. The first send defaults to GPT-6.3 Astra with medium effort and standard speed.
-4. **Send or keep the file.** Add a question if you like. Click **Send to T3 Code** or press **Ctrl + Enter** in the send window (**Cmd + Enter** also works on Mac). **Review** opens full playback. **Esc** dismisses the window and keeps the recording. **Copy prompt** lets you paste into a local agent without using the T3 launcher.
+4. **Send or keep the file.** On this computer, click **Send to T3 Code** or press **Ctrl + Enter** (**Cmd + Enter** also works on Mac). On a linked machine, check the hostname and click **Upload to T3 Code**. **Review** opens full playback. **Esc** keeps the recording. **Copy prompt** always uses the local file path.
 
 | Continue a conversation | Start a new one |
 | --- | --- |
@@ -36,6 +36,14 @@ Download the [sample walkthrough](https://github.com/DapperMickie/framecue/relea
 **Start recording** and **Stop recording** in the full studio open the larger review view. Use the timeline, playback speed, volume or full screen to check the moment you want to share. The **Recordings** tab lets you search, replay, rename, reveal or delete local videos.
 
 In **Settings** you can change the shortcut, toggle mini controls and choose whether closing the window keeps the app running in the tray or menu bar. Use **Quit Framecue** there to release the shortcut. Close-to-tray defaults on for Windows and macOS when a tray is available. If you prefer launching directly into the tray, pass `--background` to a packaged executable. Framecue never starts recording on launch.
+
+## Choose an environment
+
+When your T3 profile has [linked environments](https://t3.codes/docs/remote-access), the send window shows **Environment**. Leave it on **This computer** to use your configured T3 CLI. For a linked machine, select its name and click **Sign in with T3** the first time. Choose that machine’s project and thread, then click **Upload to T3 Code**. This sends the video and its recorded audio as attachments. The shortcut for local sends stays disabled for remote uploads.
+
+Framecue remembers the last successful destination and keeps thread history separate for each machine. Live clips can use the same picker. See [linked environment setup](docs/t3.md#linked-environments) for access and file limits.
+
+<img src="docs/screenshots/quick-environment.png" alt="The Environment picker with a linked Studio Mac selected, its hostname and the upload button" width="460">
 
 ## Set the recording mix
 
@@ -57,9 +65,9 @@ App capture uses Windows process loopback on Windows build 20348 or later, Pulse
 
 ## What T3 receives
 
-For direct sending, open T3 Code on the same computer, sign in to a provider, and open the project. Framecue uses the host CLI. It sends a prompt containing the **local video path** and your instructions. The prompt asks the agent to inspect the frames, listen to the audio when present, and match the narration to the screen. The AI needs access to those files and video analysis tools. A successful send confirms the T3 message. Look in the thread for the agent’s analysis.
+For local delivery, open T3 Code on the same computer, sign in to a provider and open the project. Framecue uses the host CLI to send a prompt with the **local video path** and your instructions. For linked environments, the prompt refers to the **attached files** by name. Both prompts ask the agent to inspect the frames and match the narration to the screen. The AI needs file access and video analysis tools. A successful send confirms the T3 message. Look in the thread for the agent’s analysis.
 
-- The project and thread pickers use local metadata. An existing thread keeps its own model settings. Threads waiting for an answer are blocked to avoid answering a pending question with a video.
+- The project and thread pickers use metadata from the selected environment. An existing thread keeps its own model settings. Threads waiting for an answer are blocked to avoid answering a pending question with a video.
 - The model presets reflect the T3 catalog checked during development. The CLI has no live model-list command. Availability depends on your installation and plan. Choose **Project default** to inherit configuration or **Custom provider and model** to enter IDs. The last confirmed new-thread settings are remembered per T3 profile.
 - The clipboard fallback works without T3. An agent on another machine will need the actual file. Use **Show in folder** to attach it manually.
 - Keep recordings in place while the AI works. The model or its tools may upload files for analysis. Check the screen and audio for private information before sending.
@@ -70,13 +78,13 @@ See [T3 setup and troubleshooting](docs/t3.md) for launcher paths, account requi
 
 Select **Set up live clips** in Studio, choose a thread and a 30-second, 1-minute or 2-minute interval, then enable it for the next take. The first finished clip starts or continues that conversation. Following clips go to the same thread while recording. **Stop** finalizes the last clip and keeps a complete local recording. **Stop live sharing** leaves local recording running.
 
-Each clip is a separate T3 turn and can consume provider usage. Keyframes, encoding and the agent queue affect latency. There is no continuous low-latency connection to the model. The regular record-and-review flow sends nothing until you choose **Send**.
+Each clip is a separate T3 turn and can consume provider usage. Keyframes, encoding, upload speed and the agent queue affect latency. There is no continuous low-latency connection to the model. The regular record-and-review flow sends no media until you choose **Send** or **Upload**.
 
 ## Inputs and files
 
 - Capture one display or a window at up to native resolution, with 15, 24, 30 or 60 fps requested. Hardware, source activity and platform support determine actual output.
 - Microphone and available desktop sound are mixed into a single track. System audio can include **every** app. It is off by default. Linux users can select an available monitor input in the microphone menu. macOS may require separate screen, system audio and microphone permissions. See [capture details](docs/capture.md).
-- Files live under **Videos/Framecue**, or **Movies/Framecue** on most Macs. Large videos are automatically split for handoff at about 500 MB per file while keeping the original. See [storage and recovery](docs/library.md).
+- Files live under **Videos/Framecue**, or **Movies/Framecue** on most Macs. Framecue splits large videos at keyframes and keeps the original. The target is 500 MB per file for local paths and 50 MB for uploads. See [storage and recovery](docs/library.md).
 - **Import** opens local MP4, MOV or WebM files up to 2 GB. **Import → Phone** opens a one-use QR transfer on a selected private network. Both lead to review before any T3 message. See [phone transfer](docs/phone.md) and [video conversion](docs/import-video.md).
 
 ## Build and test

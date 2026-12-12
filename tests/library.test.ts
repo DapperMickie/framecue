@@ -237,9 +237,17 @@ test('large recordings split at video keyframes without lost frames, cache safel
   await assert.rejects(withoutBinary.deliveryParts(clip.id), /FFmpeg/)
   const rebuilt = await library.deliveryParts(clip.id)
   assert.ok((await stat(rebuilt[0])).size > 0)
+  const uploads = await library.deliveryParts(clip.id, true)
+  assert.notDeepEqual(uploads, rebuilt)
+  assert.deepEqual(await library.deliveryParts(clip.id), rebuilt)
+  assert.deepEqual(
+    uploads.flatMap((path) => videoHashes(path)),
+    videoHashes(clip.path),
+  )
   await library.remove(clip.id)
   await assert.rejects(stat(clip.path))
   await assert.rejects(stat(rebuilt[0]))
+  await assert.rejects(stat(uploads[0]))
   assert.deepEqual(await readdir(data), [])
 })
 
