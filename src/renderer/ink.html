@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Draw on recording</title>
+    <style>
+      html {
+        color-scheme: dark;
+        font:
+          14px/1.45 'Geist Variable',
+          sans-serif;
+        user-select: none;
+      }
+      body {
+        margin: 0;
+        overflow: hidden;
+      }
+      #root {
+        position: absolute;
+        inset: 0;
+      }
+      /* Fully transparent pixels on Windows pass input to the app below. */
+      #root.editing {
+        background: rgba(0, 0, 0, 0.004);
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./ink/overlay.tsx"></script>
+  </body>
+</html>

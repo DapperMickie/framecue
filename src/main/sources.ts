@@ -9,6 +9,11 @@ export const supportSystemAudio = process.platform === 'win32' || mac
 
 /** Screen IDs are resolved on demand so no capture prompt or thumbnails on launch. */
 export class SourcePicker {
+  private displayId?: number
+
+  get drawingDisplay() {
+    return this.displayId
+  }
   private selection = 0
   private cache = new Map<string, Electron.DesktopCapturerSource>()
   private chosen?: { video: Electron.DesktopCapturerSource; audio: boolean; expires: number }
@@ -127,5 +132,16 @@ export class SourcePicker {
     if (!video) throw new Error('This source is unavailable. Choose a screen or window again.')
     this.cache.clear()
     this.chosen = { video, audio: audio === true, expires: Date.now() + 10_000 }
+    // A portal grant can refer to an arbitrary window or region. Never put
+    // an input-intercepting overlay on a monitor based on its array index.
+    const displays = screen.getAllDisplays()
+    this.displayId =
+      !usePortal && video.id.startsWith('screen:')
+        ? (
+            displays.find((display) => String(display.id) === video.display_id) ??
+            (displays.length === 1 ? displays[0] : undefined)
+          )?.id
+        : undefined
+    return this.displayId === undefined ? ('preview' as const) : ('display' as const)
   }
 }

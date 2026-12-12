@@ -3,6 +3,7 @@ import { type AudioInput, type LiveInputs, openInputs } from './inputs'
 import type { AudioMix } from '../../shared/audio'
 import type { AppLevels } from './audio-graph'
 import { encoder, Recording } from './recorder'
+import { inkVideo } from './ink-video'
 
 export interface CaptureCallbacks {
   onTime: (ms: number) => void
@@ -24,6 +25,9 @@ export class CaptureEngine {
   private finishing?: Promise<Clip>
   private closing?: Promise<void>
   private interrupted = false
+  private ink?: ReturnType<typeof inkVideo>
+
+  updateInk = (canvas: HTMLCanvasElement | null) => this.ink?.update(canvas)
 
   constructor(
     private readonly bridge: CaptureBridge,
@@ -86,7 +90,11 @@ export class CaptureEngine {
       fps: Math.max(1, Math.round(settings.frameRate || options.fps)),
       ...inputs.audioStatus(),
     }
-    const stream = meta.microphone || meta.systemAudio ? inputs.recording : inputs.preview.stream
+    let stream = meta.microphone || meta.systemAudio ? inputs.recording : inputs.preview.stream
+    if (inputs.preview.drawing === 'preview') {
+      this.ink = inkVideo(video, meta.fps, this.controller!.signal, (error) => this.interrupt(error))
+      stream = new MediaStream([this.ink.track, ...stream.getAudioTracks()])
+    }
     const recorder = encoder(stream, meta)
     const id = await this.bridge.begin(meta)
     let active: Recording | undefined
@@ -184,6 +192,7 @@ export class CaptureEngine {
   private release() {
     clearInterval(this.timer)
     this.controller?.abort()
+    this.ink = undefined
     this.controller = undefined
     this.options = undefined
     this.inputs = undefined

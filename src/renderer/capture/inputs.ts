@@ -1,5 +1,6 @@
 import type { CaptureBridge, CaptureOptions, CapturePreview } from '../../shared/types'
 import { withDeadline } from './chunk-writer'
+import { supportsInkVideo } from './ink-video'
 
 import { readMix, type AudioMix } from '../../shared/audio'
 import { connectAudio, type AudioInput, type AppLevels } from './audio-graph'
@@ -118,11 +119,10 @@ export async function openInputs(
   const apps = options.systemAudio && mix.mode === 'apps'
   const loopback = options.systemAudio && !apps
   // Selected-app mode must never ask Chromium for the entire desktop mix.
-  await bridge.selectSource(options.sourceId, loopback)
+  const drawing = await bridge.selectSource(options.sourceId, loopback)
   signal.throwIfAborted()
 
-  // Keep the native display track all the way to the encoder. No canvas or
-  // animation frame loop that can stop producing frames while minimized.
+  // The native track owns source lifetime, including for annotated windows.
   const display = await acquire(
     devices.getDisplayMedia({
       video: {
@@ -207,6 +207,8 @@ export async function openInputs(
   }
   const audio = audioStatus()
   const warnings: string[] = []
+  if (drawing === 'preview' && !supportsInkVideo())
+    warnings.push('Drawing on this window is unavailable in this runtime.')
   if (options.systemAudio && !audio.systemAudio) {
     warnings.push(
       'No system audio was provided for this source. Check the system audio setting and permissions.',
@@ -224,6 +226,8 @@ export async function openInputs(
   }
   return {
     preview: {
+      drawing:
+        drawing === 'display' || (drawing === 'preview' && supportsInkVideo()) ? drawing : undefined,
       stream: previewStream,
       width,
       height,

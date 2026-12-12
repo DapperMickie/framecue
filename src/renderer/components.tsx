@@ -106,7 +106,7 @@ export function Spinner() {
 
 export function Shortcut({ mac, shortcut }: { mac: boolean; shortcut: string }) {
   return (
-    <div className="keys" title="Start or stop from any app">
+    <div className="keys">
       {shortcutParts(shortcut, mac).map((k) => (
         <kbd key={k}>{k}</kbd>
       ))}

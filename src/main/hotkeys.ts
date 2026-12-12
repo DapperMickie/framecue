@@ -1,7 +1,7 @@
 import { app, BrowserWindow, globalShortcut, Menu, nativeImage, Tray } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { defaultShortcut, shortcutChoices, shortcutParts } from '../shared/shortcuts'
+import { defaultShortcut, drawingShortcut, shortcutChoices, shortcutParts } from '../shared/shortcuts'
 
 const mac = process.platform === 'darwin'
 const preferences = () => join(app.getPath('userData'), 'controls.json')
@@ -12,14 +12,19 @@ export class Hotkeys {
   private recorded = false
   private stay = false
   private lastPress = 0
+  private drawKey = ''
 
   constructor(
     private readonly win: BrowserWindow,
     private readonly toggle: () => void,
+    private readonly draw: () => void,
   ) {}
 
   get shortcut() {
     return this.key
+  }
+  get drawingShortcut() {
+    return this.drawKey
   }
   get available() {
     return !!this.tray
@@ -93,6 +98,16 @@ export class Hotkeys {
       Menu.buildFromTemplate([
         { label: 'Show Framecue', click: () => this.show() },
         { label: label + key, click: this.toggle },
+        ...(this.recorded
+          ? [
+              {
+                label:
+                  'Draw on recording' +
+                  (this.drawKey ? '  ·  ' + shortcutParts(this.drawKey, mac).join(mac ? '' : '+') : ''),
+                click: this.draw,
+              },
+            ]
+          : []),
         { type: 'separator' },
         { label: 'Quit Framecue', click: () => app.quit() },
       ]),
@@ -101,6 +116,24 @@ export class Hotkeys {
 
   recording(active: boolean) {
     this.recorded = active
+    if (this.drawKey) globalShortcut.unregister(this.drawKey)
+    this.drawKey = ''
+    if (active) {
+      const key = drawingShortcut(this.key)
+      try {
+        let last = 0
+        if (
+          globalShortcut.register(key, () => {
+            const now = Date.now()
+            if (now - last > 350) this.draw()
+            last = now
+          })
+        )
+          this.drawKey = key
+      } catch {
+        // The studio, compact controls and tray remain available.
+      }
+    }
     const icon = nativeImage.createFromPath(join(__dirname, active ? 'recording.png' : 'icon.png'))
     const size = mac ? 18 : process.platform === 'win32' ? 32 : 24
     this.tray?.setImage(icon.resize({ width: size, height: size }))

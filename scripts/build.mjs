@@ -22,7 +22,7 @@ if (existsSync(audioSource)) {
 }
 await mkdir(main, { recursive: true })
 const mainBuild = bundle({
-  entryPoints: ['src/main/index.ts', 'src/main/preload.ts'],
+  entryPoints: ['src/main/index.ts', 'src/main/preload.ts', 'src/main/ink-preload.ts'],
   metafile: true,
   bundle: true,
   format: 'cjs',
@@ -42,6 +42,7 @@ const rendererBuild = buildUI({
     outDir: resolve('dist/renderer'),
     emptyOutDir: true,
     rolldownOptions: {
+      input: [resolve('src/renderer/index.html'), resolve('src/renderer/ink.html')],
       onwarn(warning, show) {
         // All studio code is client-side. Radix includes directives for server components.
         if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.message.includes('use client')) return

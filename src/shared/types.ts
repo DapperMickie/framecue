@@ -32,6 +32,7 @@ export interface CaptureOptions {
 }
 
 export interface CapturePreview {
+  drawing?: 'display' | 'preview'
   stream: MediaStream
   width: number
   height: number
@@ -41,7 +42,7 @@ export interface CapturePreview {
 }
 
 export interface CaptureBridge extends Partial<AppAudioBridge> {
-  selectSource(sourceId: string, systemAudio: boolean): Promise<void>
+  selectSource(sourceId: string, systemAudio: boolean): Promise<'display' | 'preview' | void>
   begin(meta: ClipMeta): Promise<string>
   append(id: string, sequence: number, bytes: Uint8Array): Promise<void>
   finish(id: string, durationMs: number): Promise<Clip>

@@ -37,6 +37,27 @@ Download the [sample walkthrough](https://github.com/DapperMickie/framecue/relea
 
 In **Settings** you can change the shortcut, toggle mini controls and choose whether closing the window keeps the app running in the tray or menu bar. Use **Quit Framecue** there to release the shortcut. Close-to-tray defaults on for Windows and macOS when a tray is available. If you prefer launching directly into the tray, pass `--background` to a packaged executable. Framecue never starts recording on launch.
 
+## Draw while recording
+
+In the 0.1.2 desktop build, press **Ctrl + Shift + F9** during a take, or click the pencil in the mini controls or **Draw** in Studio. If F9 is already your recording combination, use **Ctrl + Shift + F10** to draw. The tray also has a drawing command during a take.
+
+| Key | Action |
+| --- | --- |
+| **P** | Draw freehand with a mouse or pen. |
+| **R** / **O** | Drag a rectangle or ellipse. Hold **Shift** for a square or circle. |
+| **A** | Drag from the tail of an arrow to its tip. |
+| **T** | Click to type a label. **Shift + Enter** adds a line, **Enter** places it, and **Esc** cancels the draft. |
+| **Ctrl + Z** / **Ctrl + Shift + Z** | Undo or redo. Use **⌘** on macOS. |
+| **C** | Clear all marks. Undo restores them. |
+| **H** | Hide or show the tools. Right-click also brings them back. |
+| **Esc** / **Done** | Keep the marks in place and return to your app. Reopen Draw to make changes. |
+
+Pick a color and size before drawing or typing. Drag the handle to move the toolbar. On a directly selected display you draw on the desktop itself, so visible tools can appear in the video. Press **H** for an unobstructed view. On a single window or a portal capture you draw on the live preview. If recording an entire desktop through a portal, keep the preview on a separate display to avoid capturing it.
+
+The marks become part of the recorded video and live clips as you work. Clearing affects future frames only. Marks stay in the same part of the frame as you scroll and reset for each new recording.
+
+![Drawing tools over a recorded shopping bag with a quantity and total marked for review](docs/screenshots/drawing.png)
+
 ## Choose an environment
 
 When your T3 profile has [linked environments](https://t3.codes/docs/remote-access), the send window shows **Environment**. Leave it on **This computer** to use your configured T3 CLI. For a linked machine, select its name and click **Sign in with T3** the first time. Choose that machine’s project and thread, then click **Upload to T3 Code**. This sends the video and its recorded audio as attachments. The shortcut for local sends stays disabled for remote uploads.

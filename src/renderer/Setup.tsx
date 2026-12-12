@@ -5,7 +5,7 @@ import { AdvancedSettings } from './AdvancedSettings'
 import { CliSettings } from './CliSettings'
 import { messageOf } from '../shared/format'
 import { LocalFile, Modal, Notice, Select, Spinner, Toggle } from './components'
-import { shortcutChoices, shortcutParts } from '../shared/shortcuts'
+import { drawingShortcut, shortcutChoices, shortcutParts } from '../shared/shortcuts'
 
 export function SourceChooser({
   current,
@@ -151,7 +151,13 @@ export function Settings({
       {panel === 'General' && (
         <div className="settings">
           <div className="setting-row">
-            <label htmlFor="shortcut">Start or stop from any app</label>
+            <div className="grow">
+              <label htmlFor="shortcut">Start or stop from any app</label>
+              <small>
+                Draw while recording with{' '}
+                {shortcutParts(drawingShortcut(info.shortcut), info.platform === 'darwin').join(' + ')}.
+              </small>
+            </div>
             <Select
               id="shortcut"
               value={info.shortcut}

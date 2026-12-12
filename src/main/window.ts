@@ -99,9 +99,9 @@ export class WindowControls {
         if (mac) win.setWindowButtonVisibility(false)
         win.setMinimumSize(360, 64)
         win.setBounds({
-          x: workArea.x + workArea.width - 402,
+          x: workArea.x + workArea.width - 448,
           y: workArea.y + 20,
-          width: 382,
+          width: 428,
           height: 68,
         })
         win.setResizable(false)

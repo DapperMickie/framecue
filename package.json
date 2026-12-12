@@ -2,7 +2,7 @@
   "name": "framecue",
   "productName": "Framecue",
   "desktopName": "studio.framecue.desktop",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Record your screen and voice, then bring the walkthrough into a local T3 Code thread.",
   "author": "Framecue",
   "private": true,

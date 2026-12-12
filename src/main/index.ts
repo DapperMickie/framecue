@@ -26,6 +26,7 @@ import { RecordingLibrary } from './library'
 import { AppAudio } from './app-audio'
 import { Importer } from './importer'
 import { Hotkeys } from './hotkeys'
+import { DrawingOverlay } from './drawing-overlay'
 import { profileKey } from './history'
 import { networks } from './phone'
 import { LiveRelay, removeLiveParts } from './live'
@@ -167,7 +168,12 @@ async function start() {
   const report = (state: RelayState) => {
     if (!win.isDestroyed()) win.webContents.send('studio-relay', state)
   }
-  const hotkeys = new Hotkeys(win, () => command('toggle'))
+  const overlay = new DrawingOverlay(win, () => command('stop'))
+  const hotkeys = new Hotkeys(
+    win,
+    () => command('toggle'),
+    () => command('draw'),
+  )
   await hotkeys.register()
   const background = process.argv.includes('--background') && hotkeys.available && hotkeys.shortcut
   win.once('ready-to-show', () => {
@@ -208,6 +214,7 @@ async function start() {
     platform: process.platform,
     directory,
     shortcut: hotkeys.shortcut,
+    drawingShortcut: hotkeys.drawingShortcut,
     tray: hotkeys.available,
     keepRunning: hotkeys.keepRunning,
     systemAudio: supportSystemAudio,
@@ -218,6 +225,11 @@ async function start() {
     files,
   })
   handle('info', async () => studioInfo())
+  handle('toggleOverlay', async () => {
+    if (!active || finalizing || picker.drawingDisplay === undefined)
+      throw new Error('Choose a display and start a recording first.')
+    await overlay.toggle(picker.drawingDisplay)
+  })
   handle('shortcut', (key) => hotkeys.rebind(key))
   handle('keepRunning', (keep) => hotkeys.setKeepRunning(keep))
   handle('history', (id) => destinations.history(id))
@@ -236,6 +248,7 @@ async function start() {
   })
   handle('fit', async (height) => controls.fit(height))
   handle('window', async (action) => {
+    if (action === 'restore' || action === 'handoff') overlay.leave()
     if (action === 'dismiss' && !active && hotkeys.keepRunning && hotkeys.shortcut) {
       win.hide()
       return controls.run('restore', false)
@@ -259,7 +272,10 @@ async function start() {
   handle('startAudio', (id, keys) => audio.start(id, keys))
   handle('readAudio', (id) => audio.read(id))
   handle('stopAudio', async (id) => audio.stop(id))
-  handle('selectSource', (source, audio) => picker.select(source, audio))
+  handle('selectSource', (source, audio) => {
+    if (active) throw new Error('Stop recording before changing the source.')
+    return picker.select(source, audio)
+  })
   handle('armLive', async (config) => {
     if (active) throw new Error('Finish this recording before changing its delivery mode.')
     armed = undefined
@@ -274,6 +290,7 @@ async function start() {
   })
 
   function ended() {
+    overlay.close()
     active = undefined
     hotkeys.recording(false)
     finalizing = false
@@ -318,6 +335,7 @@ async function start() {
   handle('finish', async (id, duration) => {
     if (active !== id || finalizing) throw new Error('No matching recording.')
     finalizing = true
+    overlay.close()
     try {
       const [clip] = await Promise.all([library.finish(id, duration), relay?.finish()])
       return clip
@@ -465,6 +483,7 @@ async function start() {
     if (!finalizing) command('stop')
   })
   win.webContents.on('render-process-gone', () => {
+    overlay.close()
     audio.stop()
     importer.cancel()
     relay?.stop()

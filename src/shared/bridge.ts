@@ -53,6 +53,7 @@ export interface StudioInfo {
   platform: string
   directory: string
   shortcut: string
+  drawingShortcut: string
   tray: boolean
   keepRunning: boolean
   systemAudio: boolean
@@ -65,10 +66,11 @@ export interface StudioInfo {
 
 export type WindowCommand =
   'minimize' | 'maximize' | 'close' | 'compact' | 'restore' | 'handoff' | 'dismiss' | 'focus'
-export type RecorderCommand = 'toggle' | 'stop' | 'pause' | 'hide'
+export type RecorderCommand = 'toggle' | 'stop' | 'pause' | 'hide' | 'draw'
 
 export interface StudioBridge extends Omit<CaptureBridge, keyof AppAudioBridge>, AppAudioBridge {
   info(): Promise<StudioInfo>
+  toggleOverlay(): Promise<void>
   shortcut(key: string): Promise<string>
   keepRunning(keep: boolean): Promise<boolean>
   history(environmentId?: string): Promise<T3History>

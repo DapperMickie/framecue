@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import {
   AppWindowIcon,
   ArrowUpRightIcon,
@@ -16,6 +16,7 @@ import {
   MicrophoneSlashIcon,
   MonitorIcon,
   PauseIcon,
+  PencilSimpleIcon,
   PictureInPictureIcon,
   PlayIcon,
   SlidersHorizontalIcon,
@@ -31,17 +32,47 @@ import type { StudioInfo } from '../shared/bridge'
 import { elapsed } from '../shared/format'
 import { Notice, Select, Shortcut, Spinner, Toggle } from './components'
 import type { Recorder } from './useRecorder'
+import { InkSurface } from './ink/InkSurface'
+import { shortcutParts } from '../shared/shortcuts'
 
-function Stream({ stream }: { stream: MediaStream }) {
+function Stream({ stream, onResize }: { stream: MediaStream; onResize: (ratio: number) => void }) {
   const ref = useRef<HTMLVideoElement>(null)
   useEffect(() => {
     const video = ref.current!
+    const resize = () => onResize(video.videoHeight ? video.videoWidth / video.videoHeight : 0)
+    video.addEventListener('resize', resize)
     video.srcObject = stream
+    resize()
     return () => {
+      video.removeEventListener('resize', resize)
       video.srcObject = null
     }
-  }, [stream])
+  }, [stream, onResize])
   return <video ref={ref} className="stream" autoPlay muted playsInline />
+}
+
+function DrawButton({ rec, mini = false }: { rec: Recorder; mini?: boolean }) {
+  const key = rec.drawingKey && shortcutParts(rec.drawingKey, false).join('+')
+  const label =
+    rec.preview?.drawing === 'display' ? 'Draw on the recorded display' : 'Draw on the live preview'
+  return (
+    <button
+      className={mini ? 'icon draw-button' : 'keys-wrap draw-button'}
+      disabled={rec.phase !== 'recording' || !rec.preview?.drawing}
+      title={rec.phase === 'paused' ? 'Resume recording to draw' : label + (key ? ' (' + key + ')' : '')}
+      aria-label="Draw on recording"
+      aria-pressed={rec.drawing}
+      onClick={() => void rec.toggleDrawing()}
+    >
+      <PencilSimpleIcon size={18} />
+      {!mini && (
+        <>
+          {rec.drawing ? 'Done' : 'Draw'}
+          {rec.drawingKey && <Shortcut shortcut={rec.drawingKey} mac={false} />}
+        </>
+      )}
+    </button>
+  )
 }
 
 function Meter({ name, enabled }: { name: 'mic' | 'system'; enabled: boolean }) {
@@ -253,6 +284,7 @@ export function Mini({ rec }: { rec: Recorder }) {
           rec.live && <span className="mini-live">Live to T3 · {rec.relay?.sent || 0} sent</span>
         )}
       </div>
+      <DrawButton rec={rec} mini />
       {mic && (
         <button
           className="icon"
@@ -344,6 +376,8 @@ export function Studio({
 }) {
   const { preview, phase, config, recording } = rec
   const [wide, setWide] = useState(false)
+  const [ratio, setRatio] = useState(0)
+  const expanded = wide || rec.drawing
   const live = Boolean(rec.live && recording && rec.relay?.phase !== 'error')
   const caption = {
     idle: 'Standby',
@@ -355,19 +389,31 @@ export function Studio({
     saving: 'Saving',
   }[phase]
   useEffect(() => {
-    if (!wide) return
+    if (!wide || rec.drawing) return
     const exit = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !document.querySelector('[role=dialog]')) setWide(false)
     }
     window.addEventListener('keydown', exit)
     return () => window.removeEventListener('keydown', exit)
-  }, [wide])
+  }, [wide, rec.drawing])
   return (
-    <main className={`studio ${wide ? 'wide-stage' : ''}`}>
+    <main className={`studio ${expanded ? 'wide-stage' : ''}`}>
       <section className={`canvas ${preview ? 'on' : ''}`} aria-label="Recording preview">
         <div className="stage">
-          {preview && <Stream stream={preview.stream} />}
-          <div className="stage-top">
+          {preview && <Stream stream={preview.stream} onResize={setRatio} />}
+          {preview && rec.drawingStarted && (
+            <div
+              className="ink-image"
+              style={{ '--image-ratio': ratio || preview.width / preview.height } as CSSProperties}
+            >
+              <InkSurface
+                active={rec.drawing}
+                onChange={rec.updateInk}
+                onDone={() => void rec.toggleDrawing()}
+              />
+            </div>
+          )}
+          <div className="stage-top" hidden={rec.drawing}>
             <div className={`badge ${phase}`} role="status">
               <span className="light" />
               {caption}
@@ -449,24 +495,28 @@ export function Studio({
             {recording && <Pause rec={rec} />}
             <MainAction rec={rec} />
           </div>
-          <button
-            type="button"
-            className="keys-wrap"
-            onClick={settings}
-            disabled={rec.locked}
-            aria-label="Recording shortcut settings"
-            title="Start or stop from any app. Change shortcut in Settings."
-          >
-            <KeyboardIcon size={20} />
-            {info.shortcut ? (
-              <Shortcut shortcut={info.shortcut} mac={info.platform === 'darwin'} />
-            ) : (
-              <span>Set shortcut</span>
-            )}
-          </button>
+          {recording ? (
+            <DrawButton rec={rec} />
+          ) : (
+            <button
+              type="button"
+              className="keys-wrap"
+              onClick={settings}
+              disabled={rec.locked}
+              aria-label="Recording shortcut settings"
+              title="Start or stop from any app. Change shortcut in Settings."
+            >
+              <KeyboardIcon size={20} />
+              {info.shortcut ? (
+                <Shortcut shortcut={info.shortcut} mac={info.platform === 'darwin'} />
+              ) : (
+                <span>Set shortcut</span>
+              )}
+            </button>
+          )}
         </div>
       </section>
-      <aside className="control-desk" aria-label="Recording controls" hidden={wide}>
+      <aside className="control-desk" aria-label="Recording controls" hidden={expanded}>
         <VideoSettings rec={rec} select={select} />
         <AudioMixer rec={rec} info={info} open={openMixer} />
         <section className="mode-section">

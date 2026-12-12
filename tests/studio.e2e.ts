@@ -238,6 +238,180 @@ test('two buttons produce a seekable walkthrough, copy and send to both thread t
   expect(await stat(clip.path).catch(() => null)).toBeNull()
 })
 
+test('display drawing shortcut opens an isolated overlay and returns input before saving', async ({
+  studio,
+}) => {
+  const { app, page } = studio
+  await setMini(page, true)
+  await app.evaluate(({ app, desktopCapturer, globalShortcut, screen }) => {
+    // Keep the synthetic source and the production overlay lifecycle, without
+    // ever intercepting real desktop input or capturing the user's display.
+    const sources = desktopCapturer.getSources
+    const primary = screen.getPrimaryDisplay()
+    desktopCapturer.getSources = async (options) =>
+      (await sources(options)).map((item) => ({
+        ...item,
+        id: 'screen:pattern:0',
+        display_id: String(primary.id),
+      }))
+    const register = globalShortcut.register.bind(globalShortcut)
+    globalShortcut.register = (key, press) => {
+      if (key !== 'Control+Shift+F9') return register(key, press)
+      Object.assign(globalThis, { drawTestPress: press })
+      return true
+    }
+    app.once('browser-window-created', (_event, overlay) => {
+      overlay.show = () => {}
+      overlay.focus = () => {}
+      const ignore = overlay.setIgnoreMouseEvents.bind(overlay)
+      overlay.setIgnoreMouseEvents = (value) => {
+        Object.assign(globalThis, { drawingPassThrough: value })
+        ignore(value)
+      }
+    })
+  })
+  await record(page)
+  await expect(page.locator('.timer')).not.toHaveText('00:00:00')
+  const passThrough = () =>
+    app.evaluate(
+      () => (globalThis as typeof globalThis & { drawingPassThrough: boolean }).drawingPassThrough,
+    )
+  const draw = () =>
+    app.evaluate(() => (globalThis as typeof globalThis & { drawTestPress(): void }).drawTestPress())
+  const next = app.waitForEvent('window')
+  await draw()
+  const overlay = await next
+  await expect(button(overlay, 'Pen')).toBeVisible()
+  expect(await overlay.evaluate(() => typeof window.studio)).toBe('undefined')
+  expect(await passThrough()).toBe(false)
+  await overlay.keyboard.press('a')
+  await overlay.mouse.move(70, 180)
+  await overlay.mouse.down()
+  await overlay.mouse.move(240, 240)
+  await overlay.mouse.up()
+  await expect(button(overlay, 'Undo')).toBeEnabled()
+  await overlay.keyboard.press('Escape')
+  await expect.poll(passThrough).toBe(true)
+  await button(page, 'Draw on recording').click()
+  await expect(button(overlay, 'Undo')).toBeEnabled()
+  await overlay.keyboard.press('Control+z')
+  await expect(button(overlay, 'Redo')).toBeEnabled()
+  await button(overlay, 'Stop recording').click()
+  await expect(page.getByText('Saved on this computer')).toBeVisible()
+  expect(overlay.isClosed()).toBe(true)
+  expect((await page.evaluate(() => window.studio.info())).drawingShortcut).toBe('')
+})
+
+test('drawing on a window burns pen and shapes into the recording until cleared, with audio', async ({
+  studio,
+}) => {
+  const { page } = studio
+  await setMini(page, true)
+  await setup(page)
+  await record(page)
+  await expect(button(page, 'Expand studio')).toBeVisible()
+  const timer = page.locator('.timer')
+  // Keep each state on tape for a full second, independent of how fast the clicks finish.
+  const hold = async () => {
+    for (let i = 0; i < 2; i++) await expect(timer).not.toHaveText(await timer.innerText())
+  }
+  await expect(timer).not.toHaveText('00:00:00')
+  await button(page, 'Draw on recording').click()
+  const toolbar = page.locator('.ink-toolbar')
+  await expect(toolbar).toBeVisible()
+  await button(page, 'Thick').click()
+  const canvas = page.locator('.ink-canvas')
+  await expect(canvas).toBeInViewport()
+  const bounds = (await canvas.boundingBox())!
+  expect(bounds.width / bounds.height).toBeCloseTo(16 / 9, 2)
+  const move = (x: number, y: number) =>
+    page.mouse.move(bounds.x + x * bounds.width, bounds.y + y * bounds.height, { steps: 8 })
+  // Draw a check mark, rectangle and ellipse on separate bars of the synthetic window.
+  await page.keyboard.press('p')
+  await move(0.06, 0.46)
+  await page.mouse.down()
+  await move(0.11, 0.56)
+  await move(0.2, 0.36)
+  await page.mouse.up()
+  for (const [key, name, x] of [
+    ['r', 'Rectangle', 0.55],
+    ['o', 'Ellipse', 0.8],
+  ] as const) {
+    await page.keyboard.press(key)
+    await expect(button(page, name)).toHaveAttribute('aria-pressed', 'true')
+    await move(x, 0.36)
+    await page.mouse.down()
+    await move(x + 0.15, 0.56)
+    await page.mouse.up()
+  }
+  // The text includes drawing hotkeys. They must be ordinary letters while editing.
+  await button(page, 'White').click()
+  await page.keyboard.press('t')
+  await move(0.285, 0.42)
+  await page.mouse.click(bounds.x + bounds.width * 0.285, bounds.y + bounds.height * 0.42)
+  const editor = page.getByRole('textbox', { name: 'Drawing text' })
+  await expect(editor).toBeFocused()
+  await page.keyboard.type('Check this')
+  await expect(editor).toHaveValue('Check this')
+  await page.keyboard.press('Enter')
+  await expect(editor).toHaveCount(0)
+  await capture(page, 'drawing')
+  await page.keyboard.press('Escape')
+  await expect(toolbar).toBeHidden()
+  await button(page, 'Mini controls').click()
+  await expect(button(page, 'Expand studio')).toBeVisible()
+  await button(page, 'Expand studio').click()
+  await expect(button(page, 'Mini controls')).toBeVisible()
+  await hold()
+  await button(page, 'Draw on recording').click()
+  await expect(toolbar).toBeVisible()
+  await page.keyboard.press('c')
+  await page.keyboard.press('Escape')
+  await expect(toolbar).toBeHidden()
+  await hold()
+  await button(page, 'Stop recording').click()
+  await expect(page.getByText('Saved on this computer')).toBeVisible()
+  const [clip] = await page.evaluate(() => window.studio.list())
+  expect(clip.warning).toBeUndefined()
+  const ffmpeg = resolve(
+    'node_modules/ffmpeg-static',
+    process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
+  )
+  const decode = (...args: string[]) =>
+    execFileSync(ffmpeg, ['-v', 'error', '-i', clip.path, ...args, '-'], {
+      windowsHide: true,
+      maxBuffer: 64 * 1024 * 1024,
+    })
+  const audio = decode('-map', '0:a:0', '-ac', '1', '-ar', '8000', '-f', 'u8')
+  expect(audio.length).toBeGreaterThan(16_000)
+  expect(audio.some((sample) => Math.abs(sample - 128) > 4)).toBe(true)
+  // Decode the saved WebM. Check for white lettering on the orange bar
+  // and red drawing marks on each of the other three bars.
+  const frames = decode(
+    '-vf',
+    'fps=5,scale=640:360,crop=640:108:0:108',
+    '-pix_fmt',
+    'rgb24',
+    '-f',
+    'rawvideo',
+  )
+  const size = 640 * 108 * 3
+  const timeline = []
+  for (let frame = 0; frame < frames.length; frame += size) {
+    const red = [0, 0, 0, 0]
+    let letters = 0
+    for (let i = frame; i < frame + size; i += 3) {
+      const x = (i / 3) % 640
+      if (x > 168 && x < 312 && frames[i] > 208 && frames[i + 1] > 208 && frames[i + 2] > 208) letters++
+      if (frames[i] > 170 && frames[i + 1] < 120 && frames[i + 2] < 160) red[Math.floor(x / 160)]++
+    }
+    timeline.push([red[0], red[2], red[3], letters].filter((count) => count > 15).length)
+  }
+  expect(timeline[0]).toBe(0)
+  expect(timeline.filter((count) => count === 4).length).toBeGreaterThanOrEqual(3)
+  expect(timeline.slice(-3)).toEqual([0, 0, 0])
+})
+
 test('preview, input levels, mute, pause, window controls and one-shot live opt-in', async ({
   studio,
 }) => {
@@ -459,6 +633,15 @@ test('live mode sends a playable clip before stop and continues in the same thre
   await page.getByLabel('Instructions').fill('Review the moving test pattern.')
   await button(page, 'Enable for next recording').click()
   await record(page)
+  await button(page, 'Draw on recording').click()
+  await button(page, 'Thick').click()
+  await page.keyboard.press('r')
+  const frame = (await page.locator('.ink-canvas').boundingBox())!
+  await page.mouse.move(frame.x + frame.width * 0.55, frame.y + frame.height * 0.3)
+  await page.mouse.down()
+  await page.mouse.move(frame.x + frame.width * 0.7, frame.y + frame.height * 0.5)
+  await page.mouse.up()
+  await page.keyboard.press('Escape')
   await expect
     .poll(async () => (await t3.messages()).length, {
       timeout: 80_000,
@@ -479,6 +662,31 @@ test('live mode sends a playable clip before stop and continues in the same thre
     ['-v', 'error', '-i', clip, '-map', '0:v:0', '-map', '0:a:0', '-t', '1', '-f', 'null', '-'],
     { windowsHide: true },
   )
+  const rectangle = execFileSync(
+    ffmpeg,
+    [
+      '-v',
+      'error',
+      '-i',
+      clip,
+      '-ss',
+      '15',
+      '-frames:v',
+      '1',
+      '-vf',
+      'scale=640:360,crop=144:108:328:90',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'rawvideo',
+      '-',
+    ],
+    { windowsHide: true },
+  )
+  let inkPixels = 0
+  for (let i = 0; i < rectangle.length; i += 3)
+    if (rectangle[i] > 170 && rectangle[i + 1] < 120 && rectangle[i + 2] < 160) inkPixels++
+  expect(inkPixels).toBeGreaterThan(100)
   await button(page, 'Stop recording').click()
   await expect(page.getByText('Live clips delivered')).toBeVisible({ timeout: 30000 })
   const entries = await t3.messages()
@@ -688,7 +896,7 @@ test('changing the shortcut, closing to the tray and running the registered call
   // Never synthesize keystrokes in another application on the user's desktop.
   await app.evaluate(({ globalShortcut }) => {
     globalShortcut.register = (_key, callback) => {
-      Object.assign(globalThis, { testKeyPress: callback })
+      if (_key === 'Control+Shift+F7') Object.assign(globalThis, { testKeyPress: callback })
       return true
     }
   })

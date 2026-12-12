@@ -50,6 +50,9 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
   const [live, setLive] = useState<LiveDestination>()
   const [relay, setRelay] = useState<RelayState>()
   const [compact, setCompact] = useState(false)
+  const [drawing, setDrawing] = useState(false)
+  const [drawingKey, setDrawingKey] = useState('')
+  const [drawingStarted, setDrawingStarted] = useState(false)
   const [quickSaving, setQuickSaving] = useState(false)
   const quickTake = useRef(false)
   const [warning, setWarning] = useState('')
@@ -180,6 +183,12 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
       await api.armLive(live ?? null)
       await engine.start(defaultTitle(new Date(), info.files.filenamePrefix))
       transition('recording')
+      void api
+        .info()
+        .then((settings) => {
+          if (request === generation.current) setDrawingKey(settings.drawingShortcut)
+        })
+        .catch(() => undefined)
       if (stopOnceStarted.current) {
         await stop()
         return
@@ -206,6 +215,9 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
     }
     if (!['recording', 'paused'].includes(state.current)) return
     transition('saving')
+    setDrawing(false)
+    setDrawingKey('')
+    setDrawingStarted(false)
     setCompact(false)
     setPreview(undefined)
     setLive(undefined)
@@ -246,11 +258,30 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
     setCompact(mini && ['recording', 'paused'].includes(state.current))
   }
 
+  async function toggleDrawing() {
+    if (state.current !== 'recording' || !preview?.drawing) return
+    const request = generation.current
+    try {
+      if (preview.drawing === 'display') return await api.toggleOverlay()
+      if (!drawing) {
+        if (compact) await minimize(false)
+        if (request !== generation.current || state.current !== 'recording') return
+        await api.window('focus')
+        if (request !== generation.current || state.current !== 'recording') return
+        setDrawingStarted(true)
+      }
+      setDrawing(!drawing)
+    } catch (error) {
+      setWarning(messageOf(error))
+    }
+  }
+
   function pause() {
     if (state.current === 'paused') {
       engine.resume()
       transition('recording')
     } else if (state.current === 'recording') {
+      setDrawing(false)
       engine.pause()
       transition('paused')
     }
@@ -288,6 +319,11 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
     live,
     relay,
     compact,
+    drawing,
+    drawingKey,
+    drawingStarted,
+    toggleDrawing,
+    updateInk: engine.updateInk,
     meter,
     mixer,
     setLevels,
