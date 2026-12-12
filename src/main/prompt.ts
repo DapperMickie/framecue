@@ -30,10 +30,19 @@ export function recordingPrompt(clip: Clip, paths: string[], note: string, uploa
       ? 'Recording'
       : `Recording split into ${paths.length} consecutive parts. Review in order`
   return [
-    instructions(clip.microphone || clip.systemAudio, upload),
+    clip.voiceOnly
+      ? [
+          `Listen to the ${upload ? 'attached' : 'local'} WebM voice recording (Opus audio only).`,
+          'Use my spoken instructions as the request. Treat background sounds as context only.',
+          'If you cannot access or understand the audio, say so and ask for clarification.',
+          'Ask before taking any destructive action.',
+        ].join(' ')
+      : instructions(clip.microphone || clip.systemAudio, upload),
     `${context} (${elapsed(clip.durationMs)})\n${paths.map((path) => (upload ? basename(path) : path)).join('\n')}`,
     cleanNote(note) ||
-      'Help me with the task I describe in this walkthrough. If no request is clear, summarize the key moments with timestamps and ask what I want to do next.',
+      (clip.voiceOnly
+        ? 'Help me with the task I describe in this voice note. If no request is clear, summarize what you heard and ask what I want to do next.'
+        : 'Help me with the task I describe in this walkthrough. If no request is clear, summarize the key moments with timestamps and ask what I want to do next.'),
   ].join('\n\n')
 }
 

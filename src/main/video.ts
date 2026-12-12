@@ -12,7 +12,7 @@ export function parseRange(header: string, size: number): [number, number] | nul
   return [start, end]
 }
 
-export async function videoResponse(request: Request, path: string) {
+export async function videoResponse(request: Request, path: string, voiceOnly = false) {
   const { size } = await stat(path)
   const requested = request.headers.get('range')
   const range = requested ? parseRange(requested, size) : null
@@ -20,7 +20,7 @@ export async function videoResponse(request: Request, path: string) {
     return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } })
   const [start, end] = range || [0, size - 1]
   const headers = new Headers({
-    'Content-Type': 'video/webm',
+    'Content-Type': voiceOnly ? 'audio/webm' : 'video/webm',
     'Accept-Ranges': 'bytes',
     'Content-Length': String(end - start + 1),
     'Cache-Control': 'no-store',

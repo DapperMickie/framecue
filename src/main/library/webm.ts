@@ -37,6 +37,7 @@ async function copyStreams(
   bytes: number,
   cwd: string,
   output: string[],
+  voiceOnly: boolean,
 ): Promise<number> {
   const args = [
     '-nostdin',
@@ -54,10 +55,7 @@ async function copyStreams(
     'matroska',
     '-i',
     input,
-    '-map',
-    '0:v:0',
-    '-map',
-    '0:a:0?',
+    ...(voiceOnly ? ['-map', '0:a:0'] : ['-map', '0:v:0', '-map', '0:a:0?']),
     '-map_metadata',
     '-1',
     '-map_chapters',
@@ -98,12 +96,25 @@ async function copyStreams(
 }
 
 /** Muxing into a regular file adds duration and a seek index without transcoding. */
-export async function indexWebm(ffmpeg: string, input: string, bytes: number, output: string) {
+export async function indexWebm(
+  ffmpeg: string,
+  input: string,
+  bytes: number,
+  output: string,
+  voiceOnly = false,
+) {
   await discardFile(output)
-  const durationMs = await copyStreams(ffmpeg, input, bytes, dirname(input), ['-f', 'webm', output])
+  const durationMs = await copyStreams(
+    ffmpeg,
+    input,
+    bytes,
+    dirname(input),
+    ['-f', 'webm', output],
+    voiceOnly,
+  )
   const file = await open(output, 'r+')
   try {
-    if ((await file.stat()).size === 0) throw new Error('FFmpeg returned an empty video.')
+    if ((await file.stat()).size === 0) throw new Error('FFmpeg returned an empty recording.')
     await file.chmod(0o600)
     await file.sync()
   } finally {
@@ -135,7 +146,7 @@ async function inspectParts(directory: string) {
     const info = await inspect(path)
     const expected = `part-${String(paths.length).padStart(6, '0')}.webm`
     if (name !== expected || !info?.isFile() || info.size === 0)
-      throw new Error('One of the video parts is missing.')
+      throw new Error('One of the recording parts is missing.')
     largest = Math.max(largest, info.size)
     paths.push(path)
     sizes.push(info.size)
@@ -149,6 +160,7 @@ export async function splitForDelivery(
   durationMs: number,
   directory: string,
   limit: number,
+  voiceOnly = false,
 ): Promise<string[]> {
   const source = await inspect(path)
   if (!source?.isFile() || !source.size) throw new Error('Recording file is missing.')
@@ -172,7 +184,7 @@ export async function splitForDelivery(
       }
     }
   }
-  if (!ffmpeg) throw new Error('This recording needs FFmpeg to split it into smaller videos for AI.')
+  if (!ffmpeg) throw new Error('This recording needs FFmpeg to split it into smaller files for AI.')
 
   // Stream-copy can only start a new part at a keyframe. Leave headroom for uneven bitrate,
   // verify every actual output size, and retry with shorter segments if needed.
@@ -181,17 +193,24 @@ export async function splitForDelivery(
     await discardParts(directory)
     await mkdir(directory, { mode: 0o700 })
     try {
-      await copyStreams(ffmpeg, path, source.size, directory, [
-        '-f',
-        'segment',
-        '-segment_format',
-        'webm',
-        '-reset_timestamps',
-        '1',
-        '-segment_time',
-        Math.max(seconds, 0.1).toFixed(3),
-        'part-%06d.webm',
-      ])
+      await copyStreams(
+        ffmpeg,
+        path,
+        source.size,
+        directory,
+        [
+          '-f',
+          'segment',
+          '-segment_format',
+          'webm',
+          '-reset_timestamps',
+          '1',
+          '-segment_time',
+          Math.max(seconds, 0.1).toFixed(3),
+          'part-%06d.webm',
+        ],
+        voiceOnly,
+      )
       const { largest, paths, sizes } = await inspectParts(directory)
       if (paths.length > 1 && largest <= limit) {
         for (const part of paths) await chmod(part, 0o600)
@@ -206,5 +225,5 @@ export async function splitForDelivery(
     }
   }
   await discardParts(directory)
-  throw new Error('Could not make small enough video parts. The full recording is still saved.')
+  throw new Error('Could not make small enough parts. The full recording is still saved.')
 }

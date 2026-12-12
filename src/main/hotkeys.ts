@@ -1,7 +1,13 @@
 import { app, BrowserWindow, globalShortcut, Menu, nativeImage, Tray } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { defaultShortcut, drawingShortcut, shortcutChoices, shortcutParts } from '../shared/shortcuts'
+import {
+  defaultShortcut,
+  defaultVoiceShortcut,
+  drawingShortcut,
+  shortcutChoices,
+  shortcutParts,
+} from '../shared/shortcuts'
 import type { SceneCommand } from '../shared/bridge'
 
 const mac = process.platform === 'darwin'
@@ -9,6 +15,8 @@ const preferences = () => join(app.getPath('userData'), 'controls.json')
 
 export class Hotkeys {
   private key = ''
+  private voiceKey = ''
+  private speaking = false
   private tray?: Tray
   private recorded = false
   private stay = false
@@ -21,10 +29,14 @@ export class Hotkeys {
     private readonly toggle: () => void,
     private readonly draw: () => void,
     private readonly switchScene: (scene: SceneCommand) => void,
+    private readonly voice: () => void,
   ) {}
 
   get shortcut() {
     return this.key
+  }
+  get voiceShortcut() {
+    return this.voiceKey
   }
   get drawingShortcut() {
     return this.drawKey
@@ -41,10 +53,13 @@ export class Hotkeys {
 
   async register() {
     let desired = defaultShortcut
+    let desiredVoice = defaultVoiceShortcut
     this.stay = process.platform === 'win32' || mac
     try {
       const saved = JSON.parse(await readFile(preferences(), 'utf8'))
       if (shortcutChoices.includes(saved.key)) desired = saved.key
+      if (saved.voiceKey === '' || shortcutChoices.includes(saved.voiceKey))
+        desiredVoice = saved.voiceKey
       if (typeof saved.keepRunning === 'boolean') this.stay = saved.keepRunning
     } catch {
       /* First start. */
@@ -60,6 +75,7 @@ export class Hotkeys {
       /* Linux desktops may not implement a tray. Keep normal close behavior there. */
     }
     this.bind(desired)
+    if (desiredVoice && desiredVoice !== desired) this.bind(desiredVoice, true)
     this.refresh()
     app.on('will-quit', () => {
       this.tray?.destroy()
@@ -74,37 +90,47 @@ export class Hotkeys {
     this.win.focus()
   }
 
-  private bind(key: string) {
-    if (this.key === key) return true
+  private bind(key: string, voice = false) {
+    const previous = voice ? this.voiceKey : this.key
+    if (previous === key) return true
+    if (key && key === (voice ? this.key : this.voiceKey)) return false
     try {
       if (
+        key &&
         !globalShortcut.register(key, () => {
+          if (this.recorded && this.speaking !== voice) return
           const now = Date.now()
           const since = now - this.lastPress
           this.lastPress = now
           if (since < 420) return
-          this.toggle()
+          if (voice) this.voice()
+          else this.toggle()
         })
       )
         return false
     } catch {
       return false
     }
-    if (this.key) globalShortcut.unregister(this.key)
-    this.key = key
+    if (previous) globalShortcut.unregister(previous)
+    if (voice) this.voiceKey = key
+    else this.key = key
     return true
   }
 
   private refresh() {
     if (!this.tray) return
-    const key = this.key ? '  ·  ' + shortcutParts(this.key, mac).join(mac ? '' : '+') : ''
+    const labelKey = (key: string) => (key ? '  ·  ' + shortcutParts(key, mac).join(mac ? '' : '+') : '')
+    const key = labelKey(this.speaking ? this.voiceKey : this.key)
     const label = this.recorded ? 'Stop recording' : 'Start recording'
     this.tray.setToolTip((this.recorded ? 'Framecue is recording' : 'Framecue') + key)
     this.tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: 'Show Framecue', click: () => this.show() },
-        { label: label + key, click: this.toggle },
-        ...(this.recorded
+        { label: label + key, click: this.speaking ? this.voice : this.toggle },
+        ...(!this.recorded
+          ? [{ label: 'Record voice note' + labelKey(this.voiceKey), click: this.voice }]
+          : []),
+        ...(this.recorded && !this.speaking
           ? [
               {
                 label:
@@ -120,14 +146,16 @@ export class Hotkeys {
     )
   }
 
-  recording(active: boolean, count = 0) {
+  recording(active: boolean, count = 0, voiceOnly = false) {
     this.recorded = active
+    this.speaking = active && voiceOnly
     for (const key of this.sceneKeys) globalShortcut.unregister(key)
     this.sceneKeys = []
     if (active && Number.isSafeInteger(count) && count > 1) {
       const bind = (suffix: string, scene: SceneCommand) => {
         const key = 'Control+Shift+' + suffix
-        if (key === this.key.replace('CommandOrControl', 'Control')) return
+        if ([this.key, this.voiceKey].some((v) => key === v.replace('CommandOrControl', 'Control')))
+          return
         try {
           if (globalShortcut.register(key, () => this.switchScene(scene))) this.sceneKeys.push(key)
         } catch {
@@ -140,8 +168,8 @@ export class Hotkeys {
     }
     if (this.drawKey) globalShortcut.unregister(this.drawKey)
     this.drawKey = ''
-    if (active) {
-      const key = drawingShortcut(this.key)
+    if (active && !voiceOnly) {
+      const key = drawingShortcut(this.key, this.voiceKey)
       try {
         let last = 0
         if (
@@ -168,17 +196,25 @@ export class Hotkeys {
   }
 
   private async persist() {
-    await writeFile(preferences(), JSON.stringify({ key: this.key, keepRunning: this.stay }), {
-      mode: 0o600,
-    })
+    await writeFile(
+      preferences(),
+      JSON.stringify({ key: this.key, voiceKey: this.voiceKey, keepRunning: this.stay }),
+      {
+        mode: 0o600,
+      },
+    )
   }
 
-  async rebind(key: string) {
-    if (!shortcutChoices.includes(key) || !this.bind(key))
+  async rebind(key: string, voice = false) {
+    if (
+      this.recorded ||
+      (!(voice && key === '') && !shortcutChoices.includes(key)) ||
+      !this.bind(key, voice)
+    )
       throw new Error('That shortcut is unavailable. Try a different combination.')
     this.refresh()
     await this.persist()
-    return this.key
+    return voice ? this.voiceKey : this.key
   }
 
   async setKeepRunning(keep: boolean) {

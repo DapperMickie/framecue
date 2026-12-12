@@ -75,7 +75,7 @@ export class CaptureEngine {
       throw new Error('A recording is already in progress.')
     }
     if (!this.inputs || !this.options || this.interrupted) {
-      throw new Error('Choose a live screen or window before recording.')
+      throw new Error('Choose a live screen, window or microphone before recording.')
     }
     this.starting = this.begin(this.inputs, this.options, title)
     try {
@@ -87,13 +87,18 @@ export class CaptureEngine {
 
   private async begin(inputs: LiveInputs, options: CaptureOptions, title: string) {
     const video = inputs.recording.getVideoTracks()[0]
-    const settings = video.getSettings()
+    const settings = video?.getSettings()
     const meta: ClipMeta = {
       title,
       sourceName: options.sourceName,
-      width: settings.width || inputs.preview.width,
-      height: settings.height || inputs.preview.height,
-      fps: options.plan ? options.fps : Math.max(1, Math.round(settings.frameRate || options.fps)),
+      ...(options.voiceOnly && { voiceOnly: true }),
+      width: settings?.width || inputs.preview.width,
+      height: settings?.height || inputs.preview.height,
+      fps: options.voiceOnly
+        ? 0
+        : options.plan
+          ? options.fps
+          : Math.max(1, Math.round(settings?.frameRate || options.fps)),
       ...inputs.audioStatus(),
     }
     let stream = meta.microphone || meta.systemAudio ? inputs.recording : inputs.preview.stream
@@ -102,10 +107,14 @@ export class CaptureEngine {
       stream = new MediaStream([this.ink.track, ...stream.getAudioTracks()])
     }
     const recorder = encoder(stream, meta)
-    const id = await this.bridge.begin(meta, options.plan?.scenes.length)
+    const id = await this.bridge.begin(meta, options.voiceOnly ? undefined : options.plan?.scenes.length)
     let active: Recording | undefined
     try {
-      if (this.inputs !== inputs || this.interrupted || video.readyState !== 'live') {
+      if (
+        this.inputs !== inputs ||
+        this.interrupted ||
+        (!options.voiceOnly && video.readyState !== 'live')
+      ) {
         throw new Error('The selected source closed before recording started.')
       }
       if (inputs.audioStatus().systemAudio !== meta.systemAudio) {

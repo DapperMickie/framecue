@@ -30,6 +30,16 @@ const settings: ClipMeta = {
   microphone: true,
   systemAudio: false,
 }
+const voice: ClipMeta = {
+  title: 'Voice note',
+  sourceName: 'Microphone',
+  width: 0,
+  height: 0,
+  fps: 0,
+  microphone: true,
+  systemAudio: false,
+  voiceOnly: true,
+}
 
 async function setup(t: TestContext, options: { ffmpegPath?: string; maxPartBytes?: number } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'framecue test 100% & '))
@@ -181,6 +191,94 @@ test('FFmpeg adds seeking to live WebM, preserves VP8 with Opus and supports sil
   assert.equal(silent.warning, undefined)
   assert.equal(videoHashes(silent.path, false).length, 60)
   assert.deepEqual(await library.list(), [silent, clip])
+})
+
+test('only microphone-only recordings can omit video dimensions and frame rate', async (t) => {
+  const { library, data } = await setup(t)
+  for (const invalid of [
+    { ...voice, microphone: false },
+    { ...voice, systemAudio: true },
+    { ...voice, width: 1 },
+    { ...voice, height: 1 },
+    { ...voice, fps: 1 },
+    { ...voice, voiceOnly: false },
+    { ...settings, voiceOnly: 'true' as unknown as boolean },
+  ])
+    await assert.rejects(library.begin(invalid), /settings/)
+  const id = await library.begin(voice)
+  await assert.rejects(library.finish(id, 0), /before any audio/)
+  assert.deepEqual(await readdir(data), [])
+})
+
+test('voice notes keep Opus packets across indexing, restart, splitting and recovery', async (t) => {
+  const maxPartBytes = 10_000
+  const { library, directory, data } = await setup(t, { ffmpegPath, maxPartBytes })
+  const bytes = ffmpeg([
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=sample_rate=48000:frequency=880',
+    '-t',
+    '4',
+    '-c:a',
+    'libopus',
+    '-b:a',
+    '48k',
+    '-f',
+    'webm',
+    '-live',
+    '1',
+    'pipe:1',
+  ])
+  const original = join(directory, 'audio.webm')
+  await writeFile(original, bytes)
+  const hashes = (path: string) => {
+    const output = ffmpeg([
+      '-xerror',
+      '-i',
+      path,
+      '-map',
+      '0',
+      '-c',
+      'copy',
+      '-f',
+      'framemd5',
+      'pipe:1',
+    ]).toString()
+    assert.match(output, /#codec_id 0: opus/)
+    assert.doesNotMatch(output, /: video/)
+    return output
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('0,'))
+      .map((line) => line.split(',')[5].trim())
+  }
+  const clip = await record(library, bytes, voice)
+  assert.equal(clip.warning, undefined)
+  assert.equal(clip.voiceOnly, true)
+  const expected = hashes(original)
+  assert.ok(expected.length > 100)
+  assert.deepEqual(hashes(clip.path), expected)
+  const seek = ffmpeg(['-ss', '3', '-i', clip.path, '-map', '0:a:0', '-f', 's16le', 'pipe:1'])
+  assert.ok(seek.some((n) => n !== 0))
+  const renamed = await library.rename(clip.id, 'Voice instructions')
+  const restarted = new RecordingLibrary({ directory, ffmpegPath, maxPartBytes })
+  assert.deepEqual(await restarted.list(), [renamed])
+  for (const upload of [false, true]) {
+    const parts = await restarted.deliveryParts(clip.id, upload)
+    assert.ok(parts.length > 1)
+    for (const part of parts) assert.ok((await stat(part)).size <= maxPartBytes)
+    assert.deepEqual(parts.flatMap(hashes), expected)
+  }
+  await restarted.remove(clip.id)
+  assert.deepEqual(await readdir(data), [])
+  const id = await restarted.begin(voice)
+  await restarted.append(id, 0, bytes)
+  await restarted.abort(id)
+  const recovered = await restarted.get(id)
+  assert.equal(recovered.recovered, true)
+  assert.equal(recovered.voiceOnly, true)
+  assert.ok(Math.abs(recovered.durationMs - 4000) < 100)
+  assert.deepEqual(hashes(recovered.path), expected)
 })
 
 test('startup salvages a truncated stream after process exit and ignores broken sidecars', async (t) => {

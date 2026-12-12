@@ -50,7 +50,7 @@ class Stream {
 }
 
 class Recorder {
-  static isTypeSupported = (type: string) => type.includes('vp8')
+  static isTypeSupported = (type: string) => type.includes('vp8') || type === 'audio/webm;codecs=opus'
   static latest: Recorder
   state = 'inactive'
   onstart?: () => void
@@ -201,6 +201,88 @@ function setup(t: TestContext) {
   t.after(() => engine.close())
   return { engine, devices, bridge, cb, calls, display, mic, system, probe }
 }
+
+test(
+  'voice preview and recording use only the selected microphone and its live gain',
+  { timeout: 3000 },
+  async (t) => {
+    const { engine, devices, cb, calls, mic } = setup(t)
+    // No desktop permissions, even if a saved setup still has scenes and app audio.
+    Reflect.deleteProperty(devices, 'getDisplayMedia')
+    const request = t.mock.method(devices, 'getUserMedia')
+    const gain = t.mock.method(Context.prototype, 'createGain')
+    const mix = { mode: 'apps' as const, microphone: 70, systemAudio: 100, apps: [] }
+    const preview = await engine.preview({
+      ...options,
+      voiceOnly: true,
+      sourceName: 'Voice',
+      systemAudio: true,
+      micId: 'usb',
+      mix,
+      plan: { sources: [], scenes: [], active: 0, transition: 'cut' },
+    })
+    assert.deepEqual(calls, ['mic'])
+    const constraints = request.mock.calls[0].arguments[0]
+    assert.deepEqual((constraints.audio as MediaTrackConstraints).deviceId, { exact: 'usb' })
+    assert.equal(preview.voiceOnly, true)
+    assert.equal(preview.drawing, undefined)
+    assert.deepEqual(preview.stream.getTracks(), [])
+    assert.deepEqual(preview.warnings, [])
+    assert.equal(preview.microphone, true)
+    assert.equal(preview.systemAudio, false)
+    assert.equal(gain.mock.calls.length, 1)
+    const fader = gain.mock.calls[0].result!.gain
+    assert.equal(fader.value, 0.7)
+    engine.setMix({ ...mix, microphone: 150 })
+    assert.equal(fader.value, 1.5)
+    await new Promise<void>((resolve) => {
+      cb.onLevels = (mic, system) => {
+        if (mic > 0 && system === 0) resolve()
+      }
+    })
+    await engine.start('Note')
+    const recorder = Recorder.latest
+    assert.deepEqual(recorder.options, {
+      mimeType: 'audio/webm;codecs=opus',
+      audioBitsPerSecond: 128_000,
+    })
+    assert.equal(recorder.stream.getAudioTracks().length, 1)
+    assert.equal(recorder.stream.getVideoTracks().length, 0)
+    engine.pause()
+    assert.equal(recorder.state, 'paused')
+    engine.resume()
+    assert.equal(recorder.state, 'recording')
+    const saved = await engine.stop()
+    assert.equal(saved.voiceOnly, true)
+    assert.equal(saved.microphone, true)
+    assert.equal(saved.systemAudio, false)
+    assert.deepEqual([saved.width, saved.height, saved.fps], [0, 0, 0])
+    assert.equal(mic.readyState, 'ended')
+    assert.equal(recorder.stream.getAudioTracks()[0].readyState, 'ended')
+    assert.deepEqual(calls, ['mic', 'begin', 'take1 0 tail', 'finish'])
+  },
+)
+
+test('a disconnected voice input interrupts once and allows saving the recorded audio', async (t) => {
+  const { engine, mic, calls } = setup(t)
+  await engine.preview({ ...options, voiceOnly: true })
+  await engine.start('Note')
+  Recorder.latest.send('voice')
+  mic.disconnect()
+  mic.disconnect()
+  assert.deepEqual(calls, ['mic', 'begin', 'error The microphone disconnected.'])
+  await engine.stop()
+  assert.deepEqual(calls.slice(-3), ['take1 0 voice', 'take1 1 tail', 'finish'])
+})
+
+test('voice permission denial never falls back to screen capture', async (t) => {
+  const { engine, devices, calls } = setup(t)
+  devices.getUserMedia = async () => {
+    throw new DOMException('Denied', 'NotAllowedError')
+  }
+  await assert.rejects(engine.preview({ ...options, voiceOnly: true }), /Allow microphone/)
+  assert.deepEqual(calls, [])
+})
 
 test(
   'one screen + mic + system track yields a silent preview, a single mixed recording track and post-mute meters',

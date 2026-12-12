@@ -101,6 +101,21 @@ test('prompts distinguish silent clips, ordered parts, and spoken context', () =
   )
 })
 
+test('voice prompts describe audio only and hide local paths on upload', () => {
+  const clip = { durationMs: 5300, systemAudio: false, microphone: true, voiceOnly: true } as Clip
+  const paths = ['private/one.webm', 'private/two.webm']
+  const local = recordingPrompt(clip, paths, '')
+  assert.match(local, /local WebM voice recording/)
+  assert.match(local, /private\/one.webm\nprivate\/two.webm/)
+  assert.match(local, /Review in order/)
+  assert.doesNotMatch(local, /frame|screen|video|walkthrough/i)
+  const remote = recordingPrompt(clip, paths, '  Focus on the first request.  ', true)
+  assert.match(remote, /attached WebM voice recording/)
+  assert.match(remote, /one.webm\ntwo.webm/)
+  assert.doesNotMatch(remote, /private/)
+  assert.ok(remote.endsWith('Focus on the first request.'))
+})
+
 test('the playback protocol supports seeks, suffixes, HEAD and range errors', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'framecue-player-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -114,6 +129,10 @@ test('the playback protocol supports seeks, suffixes, HEAD and range errors', as
     assert.equal(parseRange(invalid, 10), null)
   const read = await videoResponse(new Request(url, { headers: { range: 'bytes=3-5' } }), file)
   assert.equal(read.status, 206)
+  assert.equal(read.headers.get('content-type'), 'video/webm')
+  const voice = await videoResponse(new Request(url, { headers: { range: 'bytes=-3' } }), file, true)
+  assert.equal(voice.headers.get('content-type'), 'audio/webm')
+  assert.equal(await voice.text(), '789')
   assert.equal(read.headers.get('content-range'), 'bytes 3-5/10')
   assert.equal(await read.text(), '345')
   const head = await videoResponse(new Request(url, { method: 'HEAD' }), file)

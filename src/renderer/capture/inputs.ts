@@ -25,14 +25,14 @@ function mediaFailure(reason: unknown, microphone: boolean): Error {
     case 'SecurityError':
       return new Error(
         microphone
-          ? 'Allow microphone access in system settings or turn off the microphone.'
+          ? 'Allow microphone access in system settings.'
           : 'Screen capture was denied. Allow screen recording in system settings and choose a source again.',
       )
     case 'NotFoundError':
     case 'OverconstrainedError':
       return new Error(
         microphone
-          ? 'That microphone is unavailable. Choose a different input or turn off the microphone.'
+          ? 'That microphone is unavailable. Choose a different input.'
           : 'The selected screen or window is unavailable. Choose a source again.',
       )
     case 'NotReadableError':
@@ -118,13 +118,18 @@ export async function openInputs(
   onError: (error: Error) => void,
 ): Promise<LiveInputs> {
   const devices = navigator.mediaDevices
-  if (!devices?.getDisplayMedia) throw new Error('Screen recording is unavailable in this environment.')
+  const voice = options.voiceOnly
+  if (!voice && !devices?.getDisplayMedia)
+    throw new Error('Screen recording is unavailable in this environment.')
+  if ((voice || options.microphone) && !devices?.getUserMedia)
+    throw new Error('Microphone recording is unavailable in this environment.')
   const mix = readMix(options.mix)
-  const apps = options.systemAudio && mix.mode === 'apps'
-  const loopback = options.systemAudio && !apps
-  const { plan } = options
+  const systemAudio = !voice && options.systemAudio
+  const apps = systemAudio && mix.mode === 'apps'
+  const loopback = systemAudio && !apps
+  const plan = voice ? undefined : options.plan
   if (plan) validateScenePlan(plan)
-  const ids = plan ? plan.sources.map((source) => source.id) : [options.sourceId]
+  const ids = voice ? [] : plan ? plan.sources.map((source) => source.id) : [options.sourceId]
   const key = plan && crypto.randomUUID()
   const tracks: MediaStreamTrack[] = []
   let drawing: CapturePreview['drawing']
@@ -169,7 +174,7 @@ export async function openInputs(
   const video = scenes?.track ?? tracks[0]
 
   let mic: MediaStreamTrack | undefined
-  if (options.microphone) {
+  if (voice || options.microphone) {
     const stream = await acquire(
       devices.getUserMedia({
         video: false,
@@ -183,8 +188,7 @@ export async function openInputs(
       true,
     )
     mic = stream.getAudioTracks().find((track) => track.readyState === 'live')
-    if (!mic)
-      throw new Error('The microphone produced no audio track. Choose another input or turn it off.')
+    if (!mic) throw new Error('The microphone produced no audio track. Choose another input.')
   }
 
   signal.throwIfAborted()
@@ -193,8 +197,9 @@ export async function openInputs(
   const desktop = loopback
     ? primary?.getAudioTracks().find((track) => track.readyState === 'live')
     : undefined
-  const recording = new MediaStream([video])
-  const previewStream = new MediaStream([video])
+  const recording = new MediaStream(voice ? [] : [video])
+  // Preview levels come from the analyser. Never play mic audio through speakers.
+  const previewStream = new MediaStream(voice ? [] : [video])
   let graph: Awaited<ReturnType<typeof connectAudio>> | undefined
   if (mic || desktop || apps) {
     const context = new AudioContext({ sampleRate: 48_000 })
@@ -218,18 +223,20 @@ export async function openInputs(
   }
 
   signal.throwIfAborted()
-  const { width, height } = await dimensions(previewStream, signal)
+  const { width, height } = voice ? { width: 0, height: 0 } : await dimensions(previewStream, signal)
   signal.throwIfAborted()
-  if (!width || !height || video.readyState !== 'live')
-    throw new Error('The display source stopped before it was ready.')
-  requireVisibleFrame({ width, height })
+  if (!voice) {
+    if (!width || !height || video.readyState !== 'live')
+      throw new Error('The display source stopped before it was ready.')
+    requireVisibleFrame({ width, height })
+  }
 
   // Web Audio keeps its destination track live even when every hardware
   // source is gone. Check the source tracks on both sides of file creation.
   const audioStatus = () => {
-    requireVisibleFrame(video.getSettings())
+    if (!voice) requireVisibleFrame(video.getSettings())
     if (mic && mic.readyState !== 'live') {
-      throw new Error('The microphone disconnected. Choose another input or turn off the microphone.')
+      throw new Error('The microphone disconnected. Choose another input.')
     }
     if (apps && !graph?.applicationsActive())
       throw new Error('Your selected apps stopped sending audio. Refresh the audio mixer.')
@@ -239,15 +246,19 @@ export async function openInputs(
   const warnings: string[] = []
   if (drawing === 'preview' && !supportsInkVideo())
     warnings.push('Drawing on this window is unavailable in this runtime.')
-  if (options.systemAudio && !audio.systemAudio) {
+  if (systemAudio && !audio.systemAudio) {
     warnings.push(
       'No system audio was provided for this source. Check the system audio setting and permissions.',
     )
   }
-  mic?.addEventListener('ended', () => onWarning('The microphone disconnected.', 'microphone'), {
-    signal,
-    once: true,
-  })
+  mic?.addEventListener(
+    'ended',
+    () => {
+      if (voice) onError(new Error('The microphone disconnected.'))
+      else onWarning('The microphone disconnected.', 'microphone')
+    },
+    { signal, once: true },
+  )
   if (audio.systemAudio) {
     desktop?.addEventListener('ended', () => onWarning('System audio stopped.', 'systemAudio'), {
       signal,
@@ -257,6 +268,7 @@ export async function openInputs(
   return {
     switchScene: scenes?.switchScene,
     preview: {
+      ...(voice && { voiceOnly: true }),
       drawing:
         drawing === 'display' || (drawing === 'preview' && supportsInkVideo()) ? drawing : undefined,
       stream: previewStream,

@@ -9,6 +9,7 @@ import {
   shell,
   type BrowserWindow,
 } from 'electron'
+import { writeFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -42,6 +43,7 @@ import {
 import { cleanNote, recordingPrompt } from './prompt'
 import { SourcePicker, supportSystemAudio, usePortal } from './sources'
 import { AgentServer } from './agent-server'
+import QRCode from 'qrcode'
 import { randomUUID } from 'node:crypto'
 import { desktopThreadLink, T3Client } from './t3'
 import { Connections } from './t3/connection'
@@ -153,10 +155,29 @@ async function start() {
   const win = createStudio()
   const controls = new WindowControls(win)
   const picker = new SourcePicker(win)
-  let pending: { id: string; finish: (result: unknown, error?: string) => void } | undefined
+  const takes = new Map<string, number>()
+  const pending = new Map<string, (result: unknown, error?: string) => void>()
+  const dataDir = app.getPath('userData')
+  const disabled = join(dataDir, 'agent-disabled')
+  const canLogin =
+    app.isPackaged &&
+    ['win32', 'darwin'].includes(process.platform) &&
+    !app.commandLine.hasSwitch('user-data-dir')
+  const loginInitialized = join(dataDir, 'agent-at-login')
+  const startup = () => canLogin && app.getLoginItemSettings().openAtLogin
+  let autoEnable = !usePortal && (!existsSync(disabled) || process.argv.includes('--agent'))
+  // Register once so removing Framecue in OS startup settings also sticks.
+  if (canLogin && !existsSync(loginInitialized)) {
+    try {
+      await writeFile(loginInitialized, 'initialized', { flag: 'wx', mode: 0o600 })
+      app.setLoginItemSettings({ openAtLogin: true })
+    } catch (error) {
+      console.warn('Could not initialize login startup', error)
+    }
+  }
   const agent = new AgentServer(
     app.getPath('userData'),
-    (command) =>
+    (command, key) =>
       new Promise((resolve, reject) => {
         const id = randomUUID()
         const timer = setTimeout(
@@ -165,13 +186,13 @@ async function start() {
         )
         function finish(result: unknown, error?: string) {
           clearTimeout(timer)
-          pending = undefined
+          pending.delete(id)
           if (error) reject(new Error(error))
           else resolve(result)
         }
-        pending = { id, finish }
+        pending.set(id, finish)
         try {
-          win.webContents.send('studio-agent', { id, command })
+          win.webContents.send('studio-agent', { id, key, command })
         } catch {
           finish(null, 'Studio is unavailable.')
         }
@@ -179,7 +200,7 @@ async function start() {
   )
   function disconnectAgent() {
     agent.disable()
-    pending?.finish(null, 'Agent control stopped.')
+    for (const finish of pending.values()) finish(null, 'Agent control stopped.')
   }
   win.webContents.on('render-process-gone', disconnectAgent)
   win.on('closed', disconnectAgent)
@@ -207,6 +228,7 @@ async function start() {
     () => command('toggle'),
     () => command('draw'),
     (scene) => command({ scene }),
+    () => command('voice'),
   )
   await hotkeys.register()
   const background = process.argv.includes('--background') && hotkeys.available && hotkeys.shortcut
@@ -236,8 +258,8 @@ async function start() {
       const url = new URL(request.url)
       if (url.hostname !== 'clip' || !['GET', 'HEAD'].includes(request.method))
         return new Response(null, { status: 403 })
-      const { path } = await library.get(url.pathname.slice(1))
-      return await videoResponse(request, path)
+      const { path, voiceOnly } = await library.get(url.pathname.slice(1))
+      return await videoResponse(request, path, voiceOnly)
     } catch {
       return new Response(null, { status: 404 })
     }
@@ -248,9 +270,12 @@ async function start() {
     platform: process.platform,
     directory,
     shortcut: hotkeys.shortcut,
+    voiceShortcut: hotkeys.voiceShortcut,
     drawingShortcut: hotkeys.drawingShortcut,
     sceneKeys: hotkeys.sceneShortcuts,
     agentEnabled: agent.enabled,
+    agentStartup: startup(),
+    agentLoginAvailable: canLogin,
     agentCli: app.isPackaged
       ? join(process.resourcesPath, 'framecue.mjs')
       : join(app.getAppPath(), 'scripts', 'framecue.mjs'),
@@ -264,15 +289,31 @@ async function start() {
     files,
   })
   handle('info', async () => studioInfo())
+  handle('agentReady', async () => {
+    if (autoEnable) {
+      autoEnable = false
+      await agent.enable()
+    }
+    return agent.enabled
+  })
+  handle('setAgentStartup', async (enabled) => {
+    if (!canLogin || usePortal) throw new Error('Login startup is unavailable.')
+    app.setLoginItemSettings({ openAtLogin: enabled === true })
+    return startup()
+  })
   handle('setAgent', async (enabled) => {
     if (enabled === true) {
       if (usePortal) throw new Error('Agent capture requires native window selection.')
       await agent.enable()
-    } else disconnectAgent()
+      await rm(disabled, { force: true })
+    } else {
+      await writeFile(disabled, 'disabled', { mode: 0o600 })
+      disconnectAgent()
+    }
     return agent.enabled
   })
   handle('answerAgent', async (id, result, error) => {
-    if (pending && pending.id === id) pending.finish(result, error)
+    pending.get(id)?.(result, error)
   })
   handle('toggleOverlay', async () => {
     if (!active || finalizing || picker.drawingDisplay === undefined)
@@ -280,6 +321,7 @@ async function start() {
     await overlay.toggle(picker.drawingDisplay)
   })
   handle('shortcut', (key) => hotkeys.rebind(key))
+  handle('voiceShortcut', (key) => hotkeys.rebind(key, true))
   handle('keepRunning', (keep) => hotkeys.setKeepRunning(keep))
   handle('history', (id) => destinations.history(id))
   handle('environments', () => destinations.environments())
@@ -307,7 +349,7 @@ async function start() {
   handle('networks', async () => networks())
   handle('cancelImport', async () => importer.cancel())
   handle('importVideo', async (address) => {
-    if (active || delivery || importer.busy || configuring)
+    if (takes.size || active || delivery || importer.busy || configuring)
       throw new Error('Finish the current operation first.')
     await initialized
     try {
@@ -354,14 +396,15 @@ async function start() {
 
   handle('begin', async (meta, sceneCount) => {
     await initialized
-    if (active || delivery || importer.busy || configuring)
+    if (takes.size || active || delivery || importer.busy || configuring)
       throw new Error('Finish the current operation before starting another recording.')
     const config = armed
     armed = undefined
+    if (meta.voiceOnly && config) throw new Error('Voice notes cannot use live delivery.')
     const id = await library.begin(meta)
     active = id
     usingScenes = !!sceneCount
-    hotkeys.recording(true, sceneCount)
+    hotkeys.recording(true, sceneCount, meta.voiceOnly)
     blocker = powerSaveBlocker.start('prevent-app-suspension')
     if (config && ffmpegPath) {
       relay = new LiveRelay({
@@ -379,12 +422,44 @@ async function start() {
     }
     return id
   })
+  handle('beginAgent', async (meta) => {
+    await initialized
+    if (
+      !agent.enabled ||
+      active ||
+      delivery ||
+      importer.busy ||
+      configuring ||
+      closing ||
+      meta.voiceOnly ||
+      meta.microphone ||
+      meta.systemAudio
+    )
+      throw new Error('Agent capture unavailable.')
+    const id = await library.begin(meta, true)
+    takes.set(id, powerSaveBlocker.start('prevent-app-suspension'))
+    return id
+  })
+  function endTake(id: string) {
+    const power = takes.get(id)
+    takes.delete(id)
+    if (power !== undefined) powerSaveBlocker.stop(power)
+    if (closing && !takes.size) win.close()
+  }
   handle('append', async (id, sequence, bytes) => {
+    if (takes.has(id)) return library.append(id, sequence, bytes)
     if (active !== id) throw new Error('No matching recording.')
     await library.append(id, sequence, bytes)
     relay?.write(bytes)
   })
   handle('finish', async (id, duration) => {
+    if (takes.has(id)) {
+      try {
+        return await library.finish(id, duration)
+      } finally {
+        endTake(id)
+      }
+    }
     if (active !== id || finalizing) throw new Error('No matching recording.')
     finalizing = true
     overlay.close()
@@ -400,6 +475,14 @@ async function start() {
     }
   })
   handle('abort', async (id) => {
+    if (takes.has(id)) {
+      try {
+        await library.abort(id)
+      } finally {
+        endTake(id)
+      }
+      return
+    }
     if (active !== id || finalizing) return
     finalizing = true
     relay?.stop()
@@ -426,6 +509,10 @@ async function start() {
     }
   })
   handle('projects', (id) => destinations.projects(id))
+  handle('threadQr', async (link) => {
+    if (!desktopThreadLink(link)) throw new Error('This T3 thread link is invalid.')
+    return QRCode.toDataURL(link, { width: 512, margin: 4, errorCorrectionLevel: 'M' })
+  })
   handle('openThread', async (link) => {
     const url = desktopThreadLink(link)
     if (!url) throw new Error('This T3 thread link is invalid.')
@@ -433,7 +520,7 @@ async function start() {
   })
   handle('threads', (projectId, id) => destinations.threads(projectId, id))
   function assertIdle() {
-    if (active || delivery || importer.busy || configuring)
+    if (takes.size || active || delivery || importer.busy || configuring)
       throw new Error('Finish the current operation first.')
   }
   handle('chooseSetting', async (key) => {
@@ -489,7 +576,7 @@ async function start() {
       const upload = target?.environmentId !== undefined
       const parts = await library.deliveryParts(id, upload)
       const prompt = recordingPrompt(clip, parts, note, upload)
-      if (target) return await destinations.send(target, prompt, undefined, parts)
+      if (target) return await destinations.send(target, prompt, undefined, parts, clip.voiceOnly)
       await clipboard.writeText(prompt)
       return parts.length
     } finally {
@@ -520,6 +607,12 @@ async function start() {
       return
     }
     if (win.webContents.isCrashed()) return
+    if (takes.size) {
+      event.preventDefault()
+      closing = true
+      command('stop')
+      return
+    }
     if (!active) {
       if (!quitting && hotkeys.keepRunning) {
         event.preventDefault()
@@ -540,7 +633,9 @@ async function start() {
     importer.cancel()
     relay?.stop()
     const saved = active && !finalizing ? library.abort(active) : Promise.resolve()
-    void saved.catch(() => undefined).finally(() => app.exit(1))
+    void Promise.allSettled([saved, ...Array.from(takes.keys(), (id) => library.abort(id))]).finally(
+      () => app.exit(1),
+    )
   })
   app.on('second-instance', () => controls.reveal(false))
   app.on('activate', () => controls.reveal(false))

@@ -11,7 +11,7 @@ import {
 } from './icons'
 import type { StudioInfo } from '../shared/bridge'
 import type { Clip } from '../shared/types'
-import { messageOf } from '../shared/format'
+import { elapsed, messageOf } from '../shared/format'
 import { Modal, Notice, Spinner } from './components'
 import { LiveSetup } from './Delivery'
 import { Library, Review } from './Library'
@@ -21,7 +21,7 @@ import { AdvancedAudio } from './AdvancedAudio'
 import { Mini, Studio } from './Studio'
 import { useRecorder } from './useRecorder'
 import { SceneEditor } from './scenes/SceneEditor'
-import { runAgent } from './agent'
+import { AgentSessions } from './agent'
 import logo from './art/framecue.svg'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
@@ -48,7 +48,22 @@ function Framecue({ initial }: { initial: StudioInfo }) {
     setClip(saved)
     setView('review')
   })
-  const locked = recorder.locked || busy
+  const [, refresh] = useState(0)
+  const [agentError, setAgentError] = useState('')
+  const [sessions] = useState(
+    () =>
+      new AgentSessions(
+        (saved) => {
+          refresh((n) => n + 1)
+          if (saved) {
+            setClip(saved)
+            setView('review')
+          }
+        },
+        (error) => setAgentError(messageOf(error)),
+      ),
+  )
+  const locked = recorder.locked || busy || sessions.busy
   const close = () => show(null)
   const settings = () => show('settings')
   const win = window.studio.window
@@ -76,19 +91,27 @@ function Framecue({ initial }: { initial: StudioInfo }) {
   })
 
   useEffect(() =>
-    window.studio.onAgent(({ id, command }) => {
-      void runAgent(recorder, command, !!(busy || modal || quick), () => {
-        setView('studio')
-        setClip(undefined)
-      }).then(
+    window.studio.onAgent(({ id, command, key }) => {
+      if (command.action === 'start') setAgentError('')
+      void sessions.run(recorder, command, key, !!(busy || modal || quick)).then(
         (result) => window.studio.answerAgent(id, result),
         (error) => window.studio.answerAgent(id, null, messageOf(error)),
       )
     }),
   )
 
+  useEffect(() => {
+    void window.studio
+      .agentReady()
+      .then((agentEnabled) => setInfo((current) => ({ ...current, agentEnabled })))
+      .catch((error) => setAgentError(messageOf(error)))
+  }, [])
   useEffect(() =>
     window.studio.onCommand((command) => {
+      if (sessions.busy) {
+        if (command === 'stop') sessions.stopAll()
+        return
+      }
       if (typeof command === 'object') {
         recorder.switchScene(command.scene)
         return
@@ -115,7 +138,7 @@ function Framecue({ initial }: { initial: StudioInfo }) {
         if (quick) expand()
         setClip(undefined)
         setView('studio')
-        void recorder.startShortcut()
+        void recorder.startShortcut(command === 'voice')
       } else if (modal || busy) void win('focus')
     }),
   )
@@ -212,7 +235,32 @@ function Framecue({ initial }: { initial: StudioInfo }) {
           </div>
         </header>
 
-        {view === 'studio' && (
+        {agentError && <Notice>{agentError}</Notice>}
+        {sessions.busy && (
+          <section className="settings agent-takes">
+            <h2>Agent recording</h2>
+            {sessions.takes.size === 0 && <span>Opening window…</span>}
+            {Array.from(sessions.takes, ([key, take]) => (
+              <div className="setting-row" key={key}>
+                <div className="grow">
+                  <strong>{take.name}</strong>
+                  <small>
+                    {take.width} × {take.height} · Silent
+                  </small>
+                </div>
+                <span className="timer running">{elapsed(take.duration)}</span>
+                <button
+                  className="secondary small"
+                  disabled={!!take.saving}
+                  onClick={() => void sessions.stop(key).catch(() => {})}
+                >
+                  Stop recording
+                </button>
+              </div>
+            ))}
+          </section>
+        )}
+        {!sessions.busy && view === 'studio' && (
           <Studio
             rec={recorder}
             info={info}
@@ -227,7 +275,7 @@ function Framecue({ initial }: { initial: StudioInfo }) {
             settings={settings}
           />
         )}
-        {view === 'library' && (
+        {!sessions.busy && view === 'library' && (
           <Library
             key={info.directory}
             back={() => navigate('studio')}
@@ -237,7 +285,7 @@ function Framecue({ initial }: { initial: StudioInfo }) {
             }}
           />
         )}
-        {view === 'review' && clip && (
+        {!sessions.busy && view === 'review' && clip && (
           <Review
             key={clip.id}
             clip={clip}

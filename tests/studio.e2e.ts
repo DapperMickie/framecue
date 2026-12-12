@@ -8,6 +8,7 @@ import {
 import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { execFile, execFileSync } from 'node:child_process'
 import { promisify } from 'node:util'
+import QRCode from 'qrcode'
 import { join, resolve } from 'node:path'
 import { mockT3 } from './fixtures/cli'
 import { simulateLinkedHost } from './fixtures/linked'
@@ -162,7 +163,7 @@ async function observeInputs(page: Page) {
 
 // Keep each state on tape for a full second even in compact mode.
 async function holdView(page: Page) {
-  const timer = page.locator('.timer:visible')
+  const timer = page.locator('.timer:visible').first()
   for (let i = 0; i < 2; i++) await expect(timer).not.toHaveText(await timer.innerText())
 }
 
@@ -255,6 +256,19 @@ test('two buttons produce a seekable walkthrough, copy and send to both thread t
   await button(page, 'Send to T3 Code').click()
   await expect(page.getByText('Sent to T3 Code')).toBeVisible()
   await expect(button(page, 'Open in T3 Code')).toBeVisible()
+  await button(page, 'Open on phone').click()
+  const threadCode = page.getByAltText('Scan to open the T3 Code thread')
+  await expect(threadCode).toBeVisible()
+  const expectedQr = await QRCode.toDataURL('https://app.t3.codes/threads/mock-env/t-new', {
+    width: 512,
+    margin: 4,
+    errorCorrectionLevel: 'M',
+  })
+  expect((await threadCode.getAttribute('src')) === expectedQr).toBe(true)
+  await expect(
+    page.evaluate(() => window.studio.threadQr('https://example.org/threads/a/b')),
+  ).rejects.toThrow(/invalid/)
+  await button(page, 'Close dialog').click()
   const [message] = await t3.messages()
   expect(message.message).toBe(prompt)
   expect(message.args.slice(0, 4)).toEqual(['thread', 'start', 'p-main', '-'])
@@ -282,8 +296,133 @@ test('two buttons produce a seekable walkthrough, copy and send to both thread t
   expect(await stat(clip.path).catch(() => null)).toBeNull()
 })
 
+test('voice shortcut saves microphone-only Opus, then sends a voice note to a new thread', async ({
+  studio,
+}) => {
+  const { page, app, t3 } = studio
+  const inputs = await observeInputs(page)
+  await app.evaluate(({ globalShortcut }) => {
+    const register = globalShortcut.register.bind(globalShortcut)
+    globalShortcut.register = (key, callback) => {
+      if (key !== 'Control+Shift+F6') return register(key, callback)
+      Object.assign(globalThis, { voicePress: callback })
+      return true
+    }
+  })
+  const press = () =>
+    app.evaluate(() => (globalThis as typeof globalThis & { voicePress: () => void }).voicePress())
+  await button(page, 'Settings').click()
+  const key = page.getByLabel('Voice note shortcut')
+  await key.selectOption('Control+Shift+F6')
+  await expect(key).toHaveValue('Control+Shift+F6')
+  await button(page, 'Close dialog').click()
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((w) => w.webContents.getURL().startsWith('file:'))!
+      .hide(),
+  )
+  await press()
+  await expect.poll(async () => (await inputs()).microphone).toBe(true)
+  await holdView(page)
+  await press()
+  await expect(page.locator('.quick-head')).toBeVisible()
+  await capture(page, 'voice-quick')
+  expect(await inputs()).toEqual({ tracks: [], systemAudio: false, microphone: true })
+  const [clip] = await page.evaluate(() => window.studio.list())
+  expect(clip).toMatchObject({
+    voiceOnly: true,
+    microphone: true,
+    systemAudio: false,
+    width: 0,
+    height: 0,
+  })
+  const ffmpeg = resolve(
+    'node_modules/ffmpeg-static',
+    process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
+  )
+  const { stderr } = await promisify(execFile)(ffmpeg, [
+    '-hide_banner',
+    '-i',
+    clip.path,
+    '-af',
+    'volumedetect',
+    '-f',
+    'null',
+    '-',
+  ])
+  expect(stderr).toMatch(/Audio: opus/)
+  expect(stderr).not.toContain('Video:')
+  expect(stderr).toMatch(/max_volume: -?[0-4]?\d\.\d dB/)
+  expect(await t3.messages()).toEqual([])
+  await button(page, 'Send to T3 Code').click()
+  await expect(page.getByText('Sent to T3 Code')).toBeVisible()
+  const [sent] = await t3.messages()
+  expect(sent.message).toMatch(/voice note/i)
+  expect(sent.message).toContain(clip.path)
+})
+
+test('Voice only in Studio can test the microphone, record and play back locally', async ({
+  studio,
+}) => {
+  const { page } = studio
+  await setMini(page, false)
+  const inputs = await observeInputs(page)
+  await button(page, 'Voice only').click()
+  await button(page, 'Test microphone').click()
+  await expect(button(page, 'Close preview')).toBeVisible()
+  await record(page)
+  await holdView(page)
+  await capture(page, 'voice-studio')
+  await button(page, 'Stop recording').click()
+  const audio = page.locator('audio[aria-label="Recording playback"]')
+  await expect(audio).toHaveCount(1)
+  await audio.evaluate((el: HTMLAudioElement) => {
+    el.muted = true
+    return el.play()
+  })
+  await expect.poll(() => audio.evaluate((el: HTMLAudioElement) => el.currentTime)).toBeGreaterThan(0)
+  await capture(page, 'voice-review')
+  expect(await inputs()).toEqual({ tracks: [], systemAudio: false, microphone: true })
+})
+
 test.describe('Advanced scenes', () => {
   test.use({ comparison: true })
+  test.describe('Agent startup', () => {
+    test('parallel agent sessions own their marks and stop independently', async ({
+      studio: { page, dir },
+    }) => {
+      const cli = async (...args: string[]) =>
+        JSON.parse(
+          (
+            await promisify(execFile)(
+              process.execPath,
+              [resolve('scripts/framecue.mjs'), '--profile', join(dir, 'profile'), ...args],
+              { windowsHide: true },
+            )
+          ).stdout,
+        )
+      await expect
+        .poll(() => page.evaluate(async () => (await window.studio.info()).agentEnabled))
+        .toBe(true)
+      const [a, b] = await cli('windows')
+      const [first, second] = await Promise.all([a, b].map((w) => cli('start', '--window', w.id)))
+      expect(first.session).not.toEqual(second.session)
+      await expect(cli('stop')).rejects.toThrow(/session/)
+      await expect(cli('--session', '0'.repeat(64), 'clear')).rejects.toThrow(/session/)
+      await cli('--session', first.session, 'point', '.3', '.4')
+      await holdView(page)
+      const one = await cli('--session', first.session, 'stop')
+      await expect(cli('--session', first.session, 'stop')).rejects.toThrow(/session/)
+      expect(await cli('--session', second.session, 'status')).toMatchObject({ agent: true })
+      await cli('--session', second.session, 'text', '.2', '.2', 'Second')
+      await holdView(page)
+      const two = await cli('--session', second.session, 'stop')
+      expect(one.path).not.toEqual(two.path)
+      expect((await page.evaluate(() => window.studio.list())).map((c) => c.sourceName).sort()).toEqual(
+        [a.name, b.name].sort(),
+      )
+    })
+  })
 
   test('compares two windows, cuts, fades and slides in one narrated take', async ({ studio }) => {
     const { page, t3 } = studio
@@ -413,6 +552,7 @@ test('agent control records only an approved window, points and clears without a
     await button(page, 'Close dialog').click()
   }
 
+  await allow(false)
   await expect(start()).rejects.toThrow(/agent control is unavailable/i)
   await allow(true)
   expect(await cli('status')).toMatchObject({ agent: false })
@@ -424,19 +564,20 @@ test('agent control records only an approved window, points and clears without a
     stderr: expect.stringMatching(/window|screen/i),
   })
   expect((await inputs()).tracks).toEqual([])
-  await start()
+  const { session } = await start()
+  const owned = (...args: string[]) => cli('--session', session, ...args)
   await expect(page.getByText('Agent recording', { exact: true })).toBeVisible()
   await expect(button(page, 'Stop recording')).toBeVisible()
   expect(await cli('status')).toMatchObject({ agent: true })
   const silent = { microphone: false, systemAudio: false }
   expect(await inputs()).toEqual({ ...silent, tracks: ['live'] })
   await holdView(page)
-  await cli('point', '0.25', '0.5', 'Test this')
+  await owned('point', '0.25', '0.5', 'Test this')
   await capture(page, 'agent-recording')
   await holdView(page)
-  await cli('clear')
+  await owned('clear')
   await holdView(page)
-  const stopped = await cli('stop')
+  const stopped = await owned('stop')
   await expect(page.getByText('Saved on this computer')).toBeVisible()
   const saved = await page.evaluate(() => window.studio.list())
   expect(saved).toHaveLength(1)

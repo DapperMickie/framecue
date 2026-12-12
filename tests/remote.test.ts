@@ -178,6 +178,29 @@ test('posts original WebM bytes in order, then launches with model options and n
   assert.ok(!JSON.stringify(calls).includes(basename(dir)))
 })
 
+test('voice uploads identify audio/webm consistently in grants, POST and thread attachments', async (t) => {
+  const { client, files, bytes, requests, argsFor } = await fixture(t)
+  await client.send(existing, 'Listen to this voice note.', files, undefined, true)
+  const items = files.map((name, i) => ({
+    type: 'file',
+    name: basename(name),
+    sizeBytes: bytes[i].length,
+    mimeType: 'audio/webm',
+  }))
+  assert.deepEqual(
+    argsFor('t3_attachment_prepare_upload'),
+    items.map((upload) => ({ upload })),
+  )
+  for (const [i, { request, data }] of requests.entries()) {
+    assert.equal(request.headers.get('content-type'), 'audio/webm')
+    assert.deepEqual(data, bytes[i])
+  }
+  assert.deepEqual(
+    argsFor('t3_thread_send_attachments')[0].attachments,
+    items.map((item, i) => ({ ...item, id: 'pending-' + (i + 1) })),
+  )
+})
+
 test('existing threads retain their own model and are checked before and after transfer', async (t) => {
   const { client, files, calls, argsFor } = await fixture(t)
   const result = await client.send(existing, message, [files[0]])

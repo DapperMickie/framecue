@@ -52,8 +52,8 @@ async function exchange({ path }: Endpoint, raw: string) {
   }
 }
 
-function request(endpoint: Endpoint, command: unknown) {
-  return exchange(endpoint, JSON.stringify({ token: endpoint.token, command }))
+function request(endpoint: Endpoint, command: unknown, session?: string) {
+  return exchange(endpoint, JSON.stringify({ token: endpoint.token, command, session }))
 }
 
 test('invalid fields, unbounded text or geometry and unrelated actions never reach the recorder', () => {
@@ -129,7 +129,7 @@ test('session replacement invalidates old clients and rejects malformed or overs
   assert.deepEqual(await request(next, { action: 'clear' }), { ok: true, result: 1 })
 })
 
-test('only one command can run at a time and errors are reported without a stack', async (t) => {
+test('commands are serialized per session and errors omit stacks', async (t) => {
   let release!: () => void, started!: () => void
   const gate = new Promise<void>((resolve) => {
     release = resolve
@@ -138,7 +138,7 @@ test('only one command can run at a time and errors are reported without a stack
     started = resolve
   })
   const { server, endpoint } = await setup(t, async (command) => {
-    if (command.action === 'start') {
+    if (command.action === 'clear') {
       started()
       await gate
       return 'recording'
@@ -148,10 +148,12 @@ test('only one command can run at a time and errors are reported without a stack
   })
   await server.enable()
   const link = await endpoint()
-  const first = request(link, { action: 'start' })
+  const key = '1'.repeat(64)
+  const first = request(link, { action: 'clear' }, key)
   await ready
   try {
-    assert.match((await request(link, { action: 'stop' })).error, /in progress/)
+    assert.match((await request(link, { action: 'stop' }, key)).error, /in progress/)
+    assert.match((await request(link, { action: 'stop' }, '2'.repeat(64))).error, /Already stopped/)
   } finally {
     release()
   }

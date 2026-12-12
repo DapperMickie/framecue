@@ -2,6 +2,8 @@ import type { AppAudioBridge, AudioMix } from './audio'
 import type { ScenePlan } from './scenes'
 
 export interface ClipMeta {
+  /** Microphone-only WebM. Width, height and fps are zero. */
+  voiceOnly?: boolean
   title: string
   sourceName: string
   width: number
@@ -22,6 +24,8 @@ export interface Clip extends ClipMeta {
 }
 
 export interface CaptureOptions {
+  /** Capture the microphone without opening a screen, scene or system audio source. */
+  voiceOnly?: boolean
   plan?: ScenePlan
   mix?: AudioMix
   sourceId: string
@@ -34,6 +38,7 @@ export interface CaptureOptions {
 }
 
 export interface CapturePreview {
+  voiceOnly?: boolean
   drawing?: 'display' | 'preview'
   stream: MediaStream
   width: number

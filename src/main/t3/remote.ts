@@ -16,7 +16,7 @@ const maxBytes = 50 * 1024 * 1024
 const accepted = new Set(['preparing', 'queued', 'starting', 'running', 'waiting', 'completed'])
 const uncertain = 'Delivery was not confirmed. Check the selected T3 environment before retrying.'
 
-async function recording(path: string) {
+async function recording(path: string, voiceOnly: boolean) {
   const name = basename(path)
   const file =
     isAbsolute(path) &&
@@ -26,8 +26,14 @@ async function recording(path: string) {
     (await lstat(path, { bigint: true }).catch(() => undefined))
   if (!file || !file.isFile() || !file.size)
     throw new Error('Choose an available WebM recording from the library.')
-  if (file.size > maxBytes) throw new Error('Each remote video attachment must be 50 MiB or smaller.')
-  const item = { type: 'file', name, mimeType: 'video/webm', sizeBytes: Number(file.size) }
+  if (file.size > maxBytes)
+    throw new Error('Each remote recording attachment must be 50 MiB or smaller.')
+  const item = {
+    type: 'file',
+    name,
+    mimeType: voiceOnly ? 'audio/webm' : 'video/webm',
+    sizeBytes: Number(file.size),
+  }
   return { path, file, item }
 }
 
@@ -181,6 +187,7 @@ export class RemoteT3 {
     message: string,
     files: string[],
     signal?: AbortSignal,
+    voiceOnly = false,
   ): Promise<T3Delivery> {
     signal?.throwIfAborted()
     if (!message.trim() || message.length > 120_000 || message.includes('\0'))
@@ -189,7 +196,7 @@ export class RemoteT3 {
       throw new Error('Send between 1 and 100 recording files at a time.')
     const launch = target.kind === 'new' ? launchArgs(target) : undefined
     if (!launch && target.kind !== 'existing') throw new Error('Choose a new or existing thread.')
-    const metadata = await Promise.all(files.map(recording))
+    const metadata = await Promise.all(files.map((file) => recording(file, voiceOnly)))
     if (!(await this.projects(signal)).some((row) => row.id === target.projectId))
       throw new Error('Choose a project in this T3 environment.')
     if (target.kind === 'existing') await this.destination(target, signal)

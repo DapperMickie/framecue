@@ -5,7 +5,8 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const usage = [
-  'node scripts/framecue.mjs [--profile <directory>] <command>',
+  'node scripts/framecue.mjs [--profile <directory>] [--session <key>] <command>',
+  'start returns a private session key. Use --session <key> or FRAMECUE_SESSION for all edits and stop.',
   'status | windows | stop | clear',
   'start [--window <exact title or ID>]',
   'scene <number starting at 1> [cut|fade|slide]',
@@ -91,8 +92,8 @@ function endpoint(profile) {
   }
 }
 
-async function invoke({ path, token }, command) {
-  const data = JSON.stringify({ token, command }) + '\n'
+async function invoke({ path, token }, command, session) {
+  const data = JSON.stringify({ token, command, session }) + '\n'
   if (Buffer.byteLength(data) > 16384) throw new Error('Framecue command too large.')
   const socket = createConnection({ path })
   socket.setTimeout(90_000, () =>
@@ -128,10 +129,20 @@ try {
     profile = resolve(args[1])
     args.splice(0, 2)
   }
+  let session = process.env.FRAMECUE_SESSION
+  if (args[0] === '--session') {
+    session = args[1]
+    if (!session) throw new Error(usage)
+    args.splice(0, 2)
+  }
   if (args[0] === '--help' || args[0] === '-h') console.log(usage)
   else {
     const command = commandFor(args)
-    console.log(JSON.stringify(await invoke(endpoint(profile), command)))
+    console.log(
+      JSON.stringify(
+        await invoke(endpoint(profile), command, command.action === 'start' ? undefined : session),
+      ),
+    )
   }
 } catch (error) {
   console.error(JSON.stringify({ error: error.message }))

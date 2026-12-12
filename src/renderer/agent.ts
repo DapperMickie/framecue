@@ -1,3 +1,8 @@
+import { CaptureEngine } from './capture'
+import { defaultTitle } from '../shared/format'
+import type { Clip } from '../shared/types'
+import type { ScenePlan } from '../shared/scenes'
+
 import type { AgentCommand } from '../shared/agent'
 import type { Recorder } from './useRecorder'
 import { paint } from './ink/geometry'
@@ -39,55 +44,174 @@ export function annotate(canvas: HTMLCanvasElement, command: Annotation) {
   }
 }
 
-export async function runAgent(
-  rec: Recorder,
-  command: AgentCommand,
-  blocked: boolean,
-  enterStudio: () => void,
-) {
-  const scenes = rec.advanced ? rec.plan.scenes.map((s) => s.name) : []
-  if (command.action === 'status')
-    return {
-      phase: rec.phase,
-      agent: rec.agent,
-      scenes,
-      scene: scenes.length ? rec.plan.active + 1 : undefined,
-      width: rec.preview?.width,
-      height: rec.preview?.height,
+interface Take {
+  name: string
+  engine: CaptureEngine
+  plan?: ScenePlan
+  width: number
+  height: number
+  duration: number
+  ink: HTMLCanvasElement | null
+  saving?: Promise<Clip>
+}
+
+export class AgentSessions {
+  readonly takes = new Map<string, Take>()
+  private opening = Promise.resolve()
+  private queued = 0
+  constructor(
+    private changed: (clip?: Clip) => void,
+    private failed: (error: unknown) => void,
+  ) {}
+  get busy() {
+    return !!(this.queued || this.takes.size)
+  }
+
+  stop(key: string) {
+    const take = this.takes.get(key)
+    if (!take) throw new Error('No matching agent recording.')
+    this.changed()
+    return (take.saving ??= take.engine.stop().then(
+      (clip) => {
+        this.takes.delete(key)
+        this.changed(clip)
+        return clip
+      },
+      (error) => {
+        this.takes.delete(key)
+        this.changed()
+        this.failed(error)
+        throw error
+      },
+    ))
+  }
+  stopAll() {
+    for (const key of this.takes.keys()) void this.stop(key).catch(() => {})
+  }
+
+  async run(rec: Recorder, command: AgentCommand, key: string, blocked: boolean) {
+    const api = window.studio
+    const take = this.takes.get(key)
+    if (command.action === 'windows')
+      return (await api.sources('window'))
+        .filter((w) => w.kind === 'window')
+        .map(({ id, name }) => ({ id, name }))
+    if (command.action === 'status') {
+      const plan = take ? take.plan : rec.advanced ? rec.plan : undefined
+      return {
+        agent: key ? !!take : !!this.takes.size,
+        phase: take?.saving
+          ? 'saving'
+          : take
+            ? 'recording'
+            : key
+              ? 'idle'
+              : this.takes.size
+                ? 'recording'
+                : rec.phase,
+        scenes: plan?.scenes.map((s) => s.name) ?? [],
+        scene: plan ? plan.active + 1 : undefined,
+        width: take?.width,
+        height: take?.height,
+      }
     }
-  if (command.action === 'windows')
-    return (await window.studio.sources('window'))
-      .filter((w) => w.kind === 'window')
-      .map(({ id, name }) => ({ id, name }))
-  if (command.action === 'start') {
-    if (blocked || rec.phase !== 'idle' || rec.live || document.querySelector('[role=dialog]'))
-      throw new Error('Close dialogs, preview and live delivery before starting an agent recording.')
-    let target
-    if (command.window) {
-      const windows = (await window.studio.sources('window')).filter((w) => w.kind === 'window')
-      const matches = windows.filter((w) => w.id === command.window || w.name === command.window)
-      if (matches.length !== 1) throw new Error('Choose a unique open window by ID or exact title.')
-      target = matches[0]
-    } else if (!rec.advanced && rec.source.kind !== 'window')
-      throw new Error('Select a window first or specify --window.')
-    if (document.querySelector('[role=dialog]')) throw new Error('Close the open dialog first.')
-    enterStudio()
-    const result = await rec.startAgent(target)
-    if (!result) throw new Error('Recording did not start.')
-    return result
+    if (command.action === 'start') {
+      if (blocked || rec.phase !== 'idle' || rec.live || document.querySelector('[role=dialog]'))
+        throw new Error('Close dialogs, preview and live delivery first.')
+      this.queued++
+      this.changed()
+      // Electron consumes one shared source grant per getDisplayMedia request.
+      const start = this.opening.then(async () => {
+        const plan = !command.window && rec.advanced ? structuredClone(rec.plan) : undefined
+        let target = rec.source
+        if (command.window) {
+          const matches = (await api.sources('window')).filter(
+            (w) => w.kind === 'window' && (w.id === command.window || w.name === command.window),
+          )
+          if (matches.length !== 1) throw new Error('Choose a unique open window by ID or exact title.')
+          target = matches[0]
+        }
+        if (
+          plan
+            ? !rec.configured || plan.sources.some((s) => !s.id.startsWith('window:'))
+            : target.kind !== 'window'
+        )
+          throw new Error('Select a window first or specify --window.')
+        const name = plan ? 'Scenes · ' + plan.sources.length + ' windows' : target.name
+        const ended = () => {
+          if (this.takes.has(key)) void this.stop(key).catch(() => {})
+        }
+        const engine = new CaptureEngine(
+          { ...api, begin: (meta) => api.beginAgent(meta) },
+          {
+            onTime: (ms) => {
+              const active = this.takes.get(key)
+              if (active && Math.floor(ms / 1000) !== Math.floor(active.duration / 1000)) {
+                active.duration = ms
+                this.changed()
+              }
+            },
+            onLevels: () => {},
+            onEnded: ended,
+            onError: (error) => {
+              this.failed(error)
+              ended()
+            },
+          },
+        )
+        try {
+          const { width, height } = await engine.preview({
+            ...rec.config,
+            sourceId: plan?.sources[0].id ?? target.id,
+            sourceName: name,
+            plan,
+            microphone: false,
+            systemAudio: false,
+          })
+          await engine.start(defaultTitle(new Date(), 'Agent'))
+          this.takes.set(key, { engine, plan, name, width, height, duration: 0, ink: null })
+          return { session: key, width, height, scene: plan ? plan.active + 1 : undefined }
+        } catch (error) {
+          await engine.close()
+          throw error
+        }
+      })
+      this.opening = start.then(
+        () => {},
+        () => {},
+      )
+      try {
+        return await start
+      } finally {
+        this.queued--
+        this.changed()
+      }
+    }
+    if (!take || take.saving)
+      throw new Error('Provide --session with the key returned by start for your active recording.')
+    if (command.action === 'stop') {
+      const { path, durationMs, warning } = await this.stop(key)
+      return { path, durationMs, warning }
+    }
+    if (command.action === 'scene') {
+      const plan = take.plan
+      if (!plan?.scenes[command.index]) throw new Error('Choose a configured scene.')
+      plan.transition = command.transition ?? plan.transition
+      take.engine.switchScene(command.index, plan.transition)
+      plan.active = command.index
+      take.ink = null
+      take.engine.updateInk(null)
+      return { scene: command.index + 1 }
+    }
+    if (command.action === 'clear') take.ink = null
+    else {
+      take.ink ??= Object.assign(document.createElement('canvas'), {
+        width: take.width,
+        height: take.height,
+      })
+      annotate(take.ink, command)
+    }
+    take.engine.updateInk(take.ink)
+    return { ok: true }
   }
-  if (!rec.agent || !rec.recording) throw new Error('No agent recording is active.')
-  if (command.action === 'stop') {
-    const clip = await rec.stop()
-    if (!clip) throw new Error('Unable to finalize recording. Check Framecue.')
-    return { path: clip.path, durationMs: clip.durationMs, warning: clip.warning }
-  }
-  if (rec.phase !== 'recording') throw new Error('Recording is paused.')
-  if (command.action === 'scene') {
-    if (!rec.advanced) throw new Error('Configure Advanced scenes first.')
-    rec.switchScene(command.index, command.transition)
-    return { scene: command.index + 1 }
-  }
-  rec.mark(command)
-  return { ok: true }
 }

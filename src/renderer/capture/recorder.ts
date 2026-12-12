@@ -3,6 +3,13 @@ import { ChunkWriter, withDeadline } from './chunk-writer'
 
 export function encoder(stream: MediaStream, meta: ClipMeta) {
   const audio = stream.getAudioTracks().length > 0
+  if (meta.voiceOnly) {
+    if (!audio || stream.getVideoTracks().length) throw new Error('Expected microphone audio only.')
+    const mimeType = 'audio/webm;codecs=opus'
+    if (!MediaRecorder.isTypeSupported(mimeType))
+      throw new Error('No compatible WebM Opus audio encoder is available.')
+    return new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 128_000 })
+  }
   const rate = Math.round(meta.width * meta.height * meta.fps * 0.1)
   const options = {
     videoBitsPerSecond: Math.max(1_500_000, Math.min(rate, 20_000_000)),
@@ -46,9 +53,7 @@ export class Recording {
       }
       recorder.onerror = (event) => {
         const error =
-          event.error instanceof Error
-            ? event.error
-            : new Error('The video encoder stopped unexpectedly.')
+          event.error instanceof Error ? event.error : new Error('The encoder stopped unexpectedly.')
         this.warning = error.message
         if (!ready) reject(error)
         else if (!this.stopping) onInterrupt(error)
@@ -94,7 +99,7 @@ export class Recording {
     this.stopping = true
     this.pausedAt ??= performance.now()
     if (this.recorder.state !== 'inactive') this.recorder.stop()
-    await withDeadline(this.stopped, 10_000, 'The video encoder took too long to stop.')
+    await withDeadline(this.stopped, 10_000, 'The encoder took too long to stop.')
     await this.writer.drain()
   }
 }

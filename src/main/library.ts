@@ -50,19 +50,33 @@ function titleOf(title: string) {
 }
 
 function clipMeta(value: ClipMeta): ClipMeta {
-  const { title, sourceName, width, height, fps, microphone, systemAudio } = value
+  const { title, sourceName, width, height, fps, microphone, systemAudio, voiceOnly } = value
+  const validMedia =
+    voiceOnly === true
+      ? width === 0 && height === 0 && fps === 0 && microphone === true && systemAudio === false
+      : (voiceOnly === undefined || voiceOnly === false) &&
+        [width, height].every((n) => Number.isInteger(n) && n > 0 && n <= 32768) &&
+        Number.isFinite(fps) &&
+        fps > 0 &&
+        fps <= 240
   if (
     typeof sourceName !== 'string' ||
     sourceName.length > 2048 ||
-    ![width, height].every((n) => Number.isInteger(n) && n > 0 && n <= 32768) ||
-    !Number.isFinite(fps) ||
-    fps <= 0 ||
-    fps > 240 ||
+    !validMedia ||
     typeof microphone !== 'boolean' ||
     typeof systemAudio !== 'boolean'
   )
     throw new Error('Invalid recording settings.')
-  return { title: titleOf(title), sourceName, width, height, fps, microphone, systemAudio }
+  return {
+    title: titleOf(title),
+    sourceName,
+    width,
+    height,
+    fps,
+    microphone,
+    systemAudio,
+    ...(voiceOnly && { voiceOnly }),
+  }
 }
 
 function validDuration(ms: number) {
@@ -75,8 +89,8 @@ export class RecordingLibrary {
   private readonly ffmpeg?: string
   private readonly limit: number
   private startup?: Promise<void>
-  private preparing = false
-  private writer?: Writer
+  private preparing = 0
+  private writers = new Map<string, Writer>()
   private readonly editing = new Set<string>()
 
   constructor(options: {
@@ -189,10 +203,11 @@ export class RecordingLibrary {
     }
   }
 
-  async begin(meta: ClipMeta): Promise<string> {
+  async begin(meta: ClipMeta, parallel = false): Promise<string> {
     await this.init()
-    if (this.writer || this.preparing) throw new Error('There is already a recording in progress.')
-    this.preparing = true
+    if (!parallel && (this.writers.size || this.preparing))
+      throw new Error('There is already a recording in progress.')
+    this.preparing++
     try {
       await this.checkDirectories()
       const now = new Date()
@@ -214,7 +229,7 @@ export class RecordingLibrary {
         await discardFile(raw)
         throw error
       }
-      this.writer = {
+      this.writers.set(record.id, {
         record,
         handle,
         sequence: 0,
@@ -223,17 +238,18 @@ export class RecordingLibrary {
         pendingWrites: 0,
         writes: Promise.resolve(),
         closing: false,
-      }
+      })
       return record.id
     } finally {
-      this.preparing = false
+      this.preparing--
     }
   }
 
   private current(id: string) {
     validateId(id)
-    if (this.writer?.record.id !== id || this.writer.closing) throw new Error('Recording is not active.')
-    return this.writer
+    const writer = this.writers.get(id)
+    if (!writer || writer.closing) throw new Error('Recording is not active.')
+    return writer
   }
 
   async append(id: string, sequence: number, bytes: Uint8Array): Promise<void> {
@@ -264,14 +280,18 @@ export class RecordingLibrary {
 
   async finish(id: string, durationMs: number): Promise<Clip> {
     if (!validDuration(durationMs)) throw new Error('Invalid recording duration.')
-    const clip = await this.close(this.current(id), Math.round(durationMs), false)
-    if (!clip) throw new Error('The recording ended before any video was captured.')
+    const writer = this.current(id)
+    const clip = await this.close(writer, Math.round(durationMs), false)
+    if (!clip)
+      throw new Error(
+        `The recording ended before any ${writer.record.voiceOnly ? 'audio' : 'video'} was captured.`,
+      )
     return clip
   }
 
   async abort(id: string): Promise<void> {
     validateId(id)
-    if (!this.writer) return
+    if (!this.writers.has(id)) return
     await this.close(this.current(id), 0, true)
   }
 
@@ -288,7 +308,7 @@ export class RecordingLibrary {
       }
       return await this.publish({ ...writer.record, durationMs }, interrupted)
     } finally {
-      this.writer = undefined
+      this.writers.delete(writer.record.id)
     }
   }
 
@@ -307,7 +327,7 @@ export class RecordingLibrary {
     let indexedMs: number | undefined
     if (this.ffmpeg) {
       try {
-        indexedMs = await indexWebm(this.ffmpeg, raw, source.size, indexed)
+        indexedMs = await indexWebm(this.ffmpeg, raw, source.size, indexed, record.voiceOnly)
       } catch {
         await discardFile(indexed)
       }
@@ -359,7 +379,7 @@ export class RecordingLibrary {
 
   private async edit<T>(id: string, action: (clip: Clip) => Promise<T>): Promise<T> {
     validateId(id)
-    if (this.writer?.record.id === id || this.editing.has(id)) throw new Error('This recording is busy.')
+    if (this.writers.has(id) || this.editing.has(id)) throw new Error('This recording is busy.')
     this.editing.add(id)
     try {
       return await action(await this.get(id))
@@ -389,6 +409,7 @@ export class RecordingLibrary {
         clip.durationMs,
         upload ? uploads : parts,
         upload ? Math.min(MAX_UPLOAD_BYTES, this.limit) : this.limit,
+        clip.voiceOnly,
       ),
     )
   }

@@ -7,6 +7,7 @@ import {
   CheckIcon,
   CopyIcon,
   PaperPlaneTiltIcon,
+  QrCodeIcon,
   TerminalWindowIcon,
   UploadSimpleIcon,
 } from './icons'
@@ -208,6 +209,7 @@ export function LiveSetup({
 
 function OpenThread({ link }: { link: string }) {
   const [error, setError] = useState('')
+  const [qr, setQr] = useState('')
   return (
     <>
       <button
@@ -218,6 +220,34 @@ function OpenThread({ link }: { link: string }) {
       >
         Open in T3 Code <ArrowSquareOutIcon />
       </button>
+      <button
+        className="secondary full"
+        onClick={async () => {
+          setError('')
+          try {
+            setQr(await api.threadQr(link))
+          } catch {
+            setError('Could not generate the phone link. Open the thread in T3 Code instead.')
+          }
+        }}
+      >
+        Open on phone <QrCodeIcon />
+      </button>
+      {qr && (
+        <Modal
+          title="Open on phone"
+          close={() => setQr('')}
+          subtitle="Scan with your phone camera to open this thread. Connect T3 Code to the same environment on your phone."
+        >
+          <div className="import-panel">
+            <img className="qr" src={qr} alt="Scan to open the T3 Code thread" />
+            <p className="fine">
+              This code contains the thread link only. If your browser opens, choose Open in T3 Code or
+              find the thread in the app.
+            </p>
+          </div>
+        </Modal>
+      )}
       {error && <Notice>{error}</Notice>}
     </>
   )
@@ -336,7 +366,7 @@ export function Delivery({
               {liveDone
                 ? `${relay.sent} clip${relay.sent === 1 ? '' : 's'} sent to the same thread.`
                 : 'The thread received a prompt with the local recording path.'}{' '}
-              Keep the video here while the AI reviews it.
+              Keep the recording here while the AI reviews it.
             </>
           )}
         </p>
@@ -395,15 +425,21 @@ export function Delivery({
           <span>
             {remote ? (
               <>
-                Uploads the recording, including any audio, to{' '}
+                {clip.voiceOnly
+                  ? 'Uploads the voice recording to '
+                  : 'Uploads the recording, including any audio, to '}
                 <bdi>{d.environment?.host || 'the selected environment'}</bdi>. Copy prompt uses only the
                 local file path.
               </>
             ) : (
               <>
                 Shares the local path for{' '}
-                {clip.microphone || clip.systemAudio ? 'video and audio' : 'video'} review. Your AI
-                provider may upload the recording.
+                {clip.voiceOnly
+                  ? 'audio'
+                  : clip.microphone || clip.systemAudio
+                    ? 'video and audio'
+                    : 'video'}{' '}
+                review. Your AI provider may upload the recording.
               </>
             )}
           </span>

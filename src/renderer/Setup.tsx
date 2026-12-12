@@ -173,7 +173,7 @@ function AgentSettings({
           <small>
             {info.usePortal
               ? 'Agent control requires direct window capture. On Linux, use an X11 session.'
-              : 'Access ends when you turn this off or quit Framecue.'}
+              : 'Allow local agents to control Framecue whenever it opens.'}
           </small>
         </div>
         <Toggle
@@ -183,6 +183,29 @@ function AgentSettings({
           onChange={toggle}
         />
       </div>
+      {info.agentLoginAvailable && !info.usePortal && (
+        <div className="setting-row">
+          <div className="grow">
+            <strong>Start at login</strong>
+            <small>Open Framecue when you sign in to this computer.</small>
+          </div>
+          <Toggle
+            label="Start at login"
+            checked={info.agentStartup}
+            disabled={pending}
+            onChange={async () => {
+              setPending(true)
+              try {
+                update({ agentStartup: await window.studio.setAgentStartup(!info.agentStartup) })
+              } catch (reason) {
+                setError(messageOf(reason))
+              } finally {
+                setPending(false)
+              }
+            }}
+          />
+        </div>
+      )}
       {error && <Notice>{error}</Notice>}
       {!info.usePortal && (
         <>
@@ -255,7 +278,11 @@ export function Settings({
               <label htmlFor="shortcut">Start or stop from any app</label>
               <small>
                 Draw while recording with{' '}
-                {shortcutParts(drawingShortcut(info.shortcut), info.platform === 'darwin').join(' + ')}.
+                {shortcutParts(
+                  drawingShortcut(info.shortcut, info.voiceShortcut),
+                  info.platform === 'darwin',
+                ).join(' + ')}
+                .
               </small>
             </div>
             <Select
@@ -275,7 +302,33 @@ export function Settings({
                 </option>
               )}
               {shortcutChoices.map((key) => (
-                <option key={key} value={key}>
+                <option key={key} value={key} disabled={key === info.voiceShortcut}>
+                  {shortcutParts(key, info.platform === 'darwin').join(
+                    info.platform === 'darwin' ? '' : ' + ',
+                  )}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="setting-row">
+            <div className="grow">
+              <label htmlFor="voice-shortcut">Voice note shortcut</label>
+              <small>Press once for the microphone only. Press again to save and choose a thread.</small>
+            </div>
+            <Select
+              id="voice-shortcut"
+              value={info.voiceShortcut}
+              onChange={(event) => {
+                setError('')
+                void window.studio
+                  .voiceShortcut(event.target.value)
+                  .then((voiceShortcut) => update({ voiceShortcut }))
+                  .catch((error) => setError(messageOf(error)))
+              }}
+            >
+              <option value="">Off</option>
+              {shortcutChoices.map((key) => (
+                <option key={key} value={key} disabled={key === info.shortcut}>
                   {shortcutParts(key, info.platform === 'darwin').join(
                     info.platform === 'darwin' ? '' : ' + ',
                   )}

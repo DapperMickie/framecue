@@ -1,7 +1,11 @@
 export const defaultShortcut = 'Control+Shift+F8'
 
-export function drawingShortcut(record: string) {
-  return record === 'Control+Shift+F9' ? 'Control+Shift+F10' : 'Control+Shift+F9'
+export const defaultVoiceShortcut = 'Control+Shift+F10'
+
+export function drawingShortcut(record: string, voice = '') {
+  return ['Control+Shift+F9', 'Control+Shift+F10', 'Control+Shift+F11'].find(
+    (key) => key !== record && key !== voice,
+  )!
 }
 
 export const shortcutChoices = [

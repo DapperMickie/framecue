@@ -225,3 +225,18 @@
   flex-wrap: wrap;
   gap: 3px 8px;
 }
+
+.settings.agent-takes {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px;
+  overflow: auto;
+}
+.agent-takes .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.agent-takes .timer {
+  font-variant-numeric: tabular-nums;
+}

@@ -2,7 +2,7 @@
 
 Framecue is a desktop screen and voice recorder for T3 Code. Leave it running while you work. Press **Ctrl + Shift + F8** once to record and again to choose a destination. Framecue saves the video before it asks where to send it.
 
-[Download Framecue 0.1.3](https://github.com/DapperMickie/framecue/releases/tag/v0.1.3) · [T3 CLI setup](docs/t3.md) · [Build from source](#build-and-test)
+[Download Framecue 0.1.5](https://github.com/DapperMickie/framecue/releases/tag/v0.1.5) · [T3 CLI setup](docs/t3.md) · [Build from source](#build-and-test)
 
 ![Framecue Studio with source, resolution, microphone and delivery controls](docs/screenshots/studio.png)
 
@@ -10,9 +10,9 @@ Framecue is a desktop screen and voice recorder for T3 Code. Leave it running wh
 
 | Platform | Launch |
 | --- | --- |
-| Windows x64 | Extract the **entire** [Windows ZIP](https://github.com/DapperMickie/framecue/releases/download/v0.1.3/Framecue-0.1.3-win-x64.zip) and run `Framecue.exe`. This preview is unsigned. |
-| macOS 13+ | Download the [Apple Silicon](https://github.com/DapperMickie/framecue/releases/download/v0.1.3/Framecue-0.1.3-mac-arm64.zip) or [Intel](https://github.com/DapperMickie/framecue/releases/download/v0.1.3/Framecue-0.1.3-mac-x64.zip) ZIP. These builds are ad-hoc signed, unnotarized and untested on a Mac. See [Mac setup](docs/macos.md). |
-| Linux x64 | Make the [AppImage](https://github.com/DapperMickie/framecue/releases/download/v0.1.3/Framecue-0.1.3-linux-x86_64.AppImage) executable and launch it. If FUSE is unavailable, use `--appimage-extract-and-run`. |
+| Windows x64 | Extract the **entire** [Windows ZIP](https://github.com/DapperMickie/framecue/releases/download/v0.1.5/Framecue-0.1.5-win-x64.zip) and run `Framecue.exe`. This preview is unsigned. |
+| macOS 13+ | Download the [Apple Silicon](https://github.com/DapperMickie/framecue/releases/download/v0.1.5/Framecue-0.1.5-mac-arm64.zip) or [Intel](https://github.com/DapperMickie/framecue/releases/download/v0.1.5/Framecue-0.1.5-mac-x64.zip) ZIP. These builds are ad-hoc signed, unnotarized and untested on a Mac. See [Mac setup](docs/macos.md). |
+| Linux x64 | Make the [AppImage](https://github.com/DapperMickie/framecue/releases/download/v0.1.5/Framecue-0.1.5-linux-x86_64.AppImage) executable and launch it. If FUSE is unavailable, use `--appimage-extract-and-run`. |
 | Android 10+ | Use the [companion test APK](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Framecue-0.1.0-android-debug.apk) or the built-in screen recorder. [Transfer the resulting MP4](mobile/android/README.md) to the desktop for T3. |
 | iPhone and iPad | Use Screen Recording in Control Center, then choose the video in Photos through [phone transfer](docs/phone.md). |
 
@@ -37,9 +37,17 @@ Download the [sample walkthrough](https://github.com/DapperMickie/framecue/relea
 
 In **Settings** you can change the shortcut, toggle mini controls and choose whether closing the window keeps the app running in the tray or menu bar. Use **Quit Framecue** there to release the shortcut. Close-to-tray defaults on for Windows and macOS when a tray is available. If you prefer launching directly into the tray, pass `--background` to a packaged executable. Framecue never starts recording on launch.
 
+## Send a voice note
+
+In the desktop app, press **Ctrl + Shift + F10** to record only your selected microphone. Press it again to save and choose a T3 thread. The screen, system audio and application audio stay off. **Ctrl + Shift + F8** starts a screen recording. Use the same shortcut you started with to stop.
+
+In Studio choose **Voice only → Test microphone** to check your input level. Use **Start recording** for the full review workflow. You can change or disable the voice shortcut in **Settings → General**. If the shortcut is unavailable, choose an unused combination.
+
+Voice notes are saved as **WebM with Opus audio** in the configured recordings folder. The local T3 CLI receives a prompt with the file path. Linked environments receive an audio attachment. Audio support depends on the selected model and its tools. Voice notes are sent only after recording stops and you confirm a destination. Switching to voice clears any live clip setup.
+
 ## Compare windows in one recording
 
-The 0.1.3 desktop code starts in **Basic** mode. To show a phone emulator next to a browser, choose **Advanced → Set up scenes** in Studio.
+The 0.1.5 desktop code starts in **Basic** mode. To show a phone emulator next to a browser, choose **Advanced → Set up scenes** in Studio.
 
 1. Select the emulator first and the browser second. Framecue suggests a scene for each window and a third **Side by side** scene. On systems with a portal picker, add window slots and choose the matching windows in order when capture starts.
 2. Select the scene to start on, choose **Cut**, **Fade** or **Slide**, then **Apply scenes**. Preview the layout before recording. You can also customize scenes with **Stacked**, **Inset** or **Grid** layouts. Every selected window must appear in at least one scene.
@@ -47,7 +55,7 @@ The 0.1.3 desktop code starts in **Basic** mode. To show a phone emulator next t
 
 Framecue records a single 16:9 video. Side by side gives a portrait window less width than a landscape window while keeping both visible. All selected windows stay live, so keep them open and unminimized. There is no fixed window count limit. Performance depends on your machine, resolution and frame rate. Framecue remembers the layout after a restart and asks you to assign the windows again.
 
-To let a local T3 agent record a silent walkthrough, switch scenes and mark the video, see [Agent control](docs/agent.md). This is optional and off at every launch.
+To let a local T3 agent record a silent walkthrough, switch scenes and mark the video, see [Agent control](docs/agent.md). Agent control is on by default. Installed Windows and macOS builds also start at login by default. Turn either off in **Settings → Agent**. Each recording gets a private session key so agents can work in parallel.
 
 ## Draw while recording
 

@@ -53,9 +53,12 @@ export interface StudioInfo {
   platform: string
   directory: string
   shortcut: string
+  voiceShortcut: string
   drawingShortcut: string
   sceneKeys: string[]
   agentEnabled: boolean
+  agentStartup: boolean
+  agentLoginAvailable: boolean
   agentCli: string
   tray: boolean
   keepRunning: boolean
@@ -70,12 +73,14 @@ export interface StudioInfo {
 export type WindowCommand =
   'minimize' | 'maximize' | 'close' | 'compact' | 'restore' | 'handoff' | 'dismiss' | 'focus'
 export type SceneCommand = 'next' | 'previous' | number
-export type RecorderCommand = 'toggle' | 'stop' | 'pause' | 'hide' | 'draw' | { scene: SceneCommand }
+export type RecorderCommand =
+  'toggle' | 'voice' | 'stop' | 'pause' | 'hide' | 'draw' | { scene: SceneCommand }
 
 export interface StudioBridge extends Omit<CaptureBridge, keyof AppAudioBridge>, AppAudioBridge {
   info(): Promise<StudioInfo>
   toggleOverlay(): Promise<void>
   shortcut(key: string): Promise<string>
+  voiceShortcut(key: string): Promise<string>
   keepRunning(keep: boolean): Promise<boolean>
   history(environmentId?: string): Promise<T3History>
   environments(): Promise<{ linked: T3Environment[]; lastEnvironmentId?: string }>
@@ -93,6 +98,7 @@ export interface StudioBridge extends Omit<CaptureBridge, keyof AppAudioBridge>,
   reveal(id?: string): Promise<void>
   copy(id: string, note: string): Promise<number>
   openThread(link: string): Promise<void>
+  threadQr(link: string): Promise<string>
   projects(environmentId?: string): Promise<T3Project[]>
   threads(projectId: string, environmentId?: string): Promise<T3Thread[]>
   send(id: string, target: T3Target, note: string): Promise<T3Delivery>
@@ -105,8 +111,13 @@ export interface StudioBridge extends Omit<CaptureBridge, keyof AppAudioBridge>,
   stopLive(): Promise<void>
   window(command: WindowCommand): Promise<boolean>
   onCommand(fn: (command: RecorderCommand) => void): () => void
+  agentReady(): Promise<boolean>
+  setAgentStartup(enabled: boolean): Promise<boolean>
+  beginAgent(meta: import('./types').ClipMeta): Promise<string>
   setAgent(enabled: boolean): Promise<boolean>
-  onAgent(fn: (event: { id: string; command: import('./agent').AgentCommand }) => void): () => void
+  onAgent(
+    fn: (event: { id: string; key: string; command: import('./agent').AgentCommand }) => void,
+  ): () => void
   answerAgent(id: string, result: unknown, error?: string): Promise<void>
   onRelay(fn: (state: RelayState) => void): () => void
 }

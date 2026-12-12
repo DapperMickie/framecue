@@ -18,6 +18,7 @@ import {
   SpeakerHighIcon,
   SpeakerSlashIcon,
   TrashIcon,
+  WaveformIcon,
   XIcon,
 } from './icons'
 import type { Clip } from '../shared/types'
@@ -25,6 +26,7 @@ import type { RelayState } from '../shared/bridge'
 import { bytes, elapsed, messageOf } from '../shared/format'
 import { LocalFile, Modal, Notice, Spinner } from './components'
 import { Delivery } from './Delivery'
+import './voice.css'
 
 const api = window.studio
 const videoSource = (clip: Clip) => 'framecue-video://clip/' + clip.id
@@ -84,7 +86,14 @@ function Thumbnail({ clip, compact = false }: { clip: Clip; compact?: boolean })
       observer.disconnect()
       release()
     }
-  }, [clip.id])
+  }, [clip.id, clip.voiceOnly])
+  if (clip.voiceOnly)
+    return (
+      <span className="clip-still voice-still" aria-hidden="true">
+        <WaveformIcon size={compact ? 27 : 34} />
+        {!compact && <span className="still-time">{elapsed(clip.durationMs)}</span>}
+      </span>
+    )
   return (
     <span className="clip-still" aria-hidden="true">
       <FileVideoIcon size={22} />
@@ -135,7 +144,10 @@ export function Library({ open, back }: { open: (clip: Clip) => void; back: () =
       .catch((reason) => setError(messageOf(reason)))
   }, [])
   const list = clips?.filter((c) =>
-    [c.title, c.sourceName, date(c.createdAt)].join(' ').toLowerCase().includes(search.toLowerCase()),
+    [c.title, c.sourceName, c.voiceOnly ? 'voice only audio' : '', date(c.createdAt)]
+      .join(' ')
+      .toLowerCase()
+      .includes(search.toLowerCase()),
   )
   return (
     <main className="library">
@@ -204,7 +216,9 @@ export function Library({ open, back }: { open: (clip: Clip) => void; back: () =
               <strong title={clip.title}>{clip.title}</strong>
               <small>
                 {clip.recovered ? 'Recovered · ' : ''}
-                {clip.sourceName} · {clip.width} × {clip.height}
+                {clip.voiceOnly
+                  ? 'Voice only · Opus'
+                  : clip.sourceName + ' · ' + clip.width + ' × ' + clip.height}
               </small>
             </span>
             <time dateTime={clip.createdAt}>{date(clip.createdAt)}</time>
@@ -219,6 +233,7 @@ export function Library({ open, back }: { open: (clip: Clip) => void; back: () =
 }
 
 function Player({ clip, fail }: { clip: Clip; fail: (text: string) => void }) {
+  const Media = clip.voiceOnly ? 'audio' : 'video'
   const ref = useRef<HTMLVideoElement>(null)
   const [playing, setPlaying] = useState(false)
   const [position, setPosition] = useState(0)
@@ -262,8 +277,14 @@ function Player({ clip, fail }: { clip: Clip; fail: (text: string) => void }) {
   }, [])
   return (
     <div className="player">
-      <div className="player-screen">
-        <video
+      <div className={clip.voiceOnly ? 'player-screen voice-player' : 'player-screen'}>
+        {clip.voiceOnly && (
+          <div className="voice-time" aria-hidden="true">
+            <WaveformIcon weight="duotone" />
+            {elapsed(position * 1000)}
+          </div>
+        )}
+        <Media
           ref={ref}
           aria-label="Recording playback"
           playsInline
@@ -286,7 +307,15 @@ function Player({ clip, fail }: { clip: Clip; fail: (text: string) => void }) {
         />
         <button
           className="screen-toggle"
-          aria-label={playing ? 'Pause video' : 'Play video'}
+          aria-label={
+            clip.voiceOnly
+              ? playing
+                ? 'Pause audio'
+                : 'Play audio'
+              : playing
+                ? 'Pause video'
+                : 'Play video'
+          }
           onClick={toggle}
           onKeyDown={(e) => {
             if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
@@ -295,9 +324,9 @@ function Player({ clip, fail }: { clip: Clip; fail: (text: string) => void }) {
             }
           }}
         >
-          {!playing && (
+          {(!playing || clip.voiceOnly) && (
             <span>
-              <PlayIcon size={24} weight="fill" />
+              {playing ? <PauseIcon size={24} weight="fill" /> : <PlayIcon size={24} weight="fill" />}
             </span>
           )}
         </button>
@@ -373,14 +402,16 @@ function Player({ clip, fail }: { clip: Clip; fail: (text: string) => void }) {
             </option>
           ))}
         </select>
-        <button
-          className="icon"
-          aria-label="Full screen"
-          title="Full screen"
-          onClick={() => void fullscreen()}
-        >
-          <CornersOutIcon />
-        </button>
+        {!clip.voiceOnly && (
+          <button
+            className="icon"
+            aria-label="Full screen"
+            title="Full screen"
+            onClick={() => void fullscreen()}
+          >
+            <CornersOutIcon />
+          </button>
+        )}
       </div>
     </div>
   )
@@ -466,8 +497,15 @@ export function Review({
           <div className="grow">
             <strong title={clip.title}>{clip.title}</strong>
             <small>
-              <CheckIcon size={13} weight="bold" /> Saved locally <span>·</span>{' '}
-              {elapsed(clip.durationMs)} <span>·</span> {bytes(clip.sizeBytes)}
+              <CheckIcon size={13} weight="bold" />{' '}
+              {clip.voiceOnly ? (
+                <>
+                  <span>Voice only</span> · Saved
+                </>
+              ) : (
+                'Saved locally'
+              )}{' '}
+              <span>·</span> {elapsed(clip.durationMs)} <span>·</span> {bytes(clip.sizeBytes)}
             </small>
           </div>
           <button className="quiet" onClick={expand}>
@@ -558,13 +596,24 @@ export function Review({
           </div>
           <Player clip={clip} fail={setError} />
           <div className="specs">
-            <span>
-              <MonitorIcon />
-              {clip.width} × {clip.height}
-            </span>
-            <span>{clip.fps} fps</span>
+            {clip.voiceOnly ? (
+              <>
+                <span>
+                  <MicrophoneIcon /> Voice only
+                </span>
+                <span>Opus · WebM</span>
+              </>
+            ) : (
+              <>
+                <span>
+                  <MonitorIcon />
+                  {clip.width} × {clip.height}
+                </span>
+                <span>{clip.fps} fps</span>
+              </>
+            )}
             <span>{bytes(clip.sizeBytes)}</span>
-            <AudioTracks clip={clip} />
+            {!clip.voiceOnly && <AudioTracks clip={clip} />}
           </div>
           <div className="saved-line">
             <HardDriveIcon size={20} />
@@ -599,7 +648,7 @@ export function Review({
       {deleting && (
         <Modal
           title="Delete this recording?"
-          subtitle="This permanently removes the local video and any live clips or split files. Chats that use those paths will lose access."
+          subtitle="This permanently removes the local recording and any live clips or split files. Chats that use those paths will lose access."
           busy={saving}
           close={() => setDeleting(false)}
         >

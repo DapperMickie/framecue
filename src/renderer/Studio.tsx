@@ -36,6 +36,7 @@ import type { Recorder } from './useRecorder'
 import { InkSurface } from './ink/InkSurface'
 import { shortcutParts } from '../shared/shortcuts'
 import { SceneStrip } from './scenes/SceneStrip'
+import './voice.css'
 
 function Stream({ stream, onResize }: { stream: MediaStream; onResize: (ratio: number) => void }) {
   const ref = useRef<HTMLVideoElement>(null)
@@ -60,14 +61,8 @@ function DrawButton({ rec, mini = false }: { rec: Recorder; mini?: boolean }) {
   return (
     <button
       className={mini ? 'icon draw-button' : 'keys-wrap draw-button'}
-      disabled={rec.agent || rec.phase !== 'recording' || !rec.preview?.drawing}
-      title={
-        rec.agent
-          ? 'The agent controls annotations'
-          : rec.phase === 'paused'
-            ? 'Resume recording to draw'
-            : label + (key ? ' (' + key + ')' : '')
-      }
+      disabled={rec.phase !== 'recording' || !rec.preview?.drawing}
+      title={rec.phase === 'paused' ? 'Resume recording to draw' : label + (key ? ' (' + key + ')' : '')}
       aria-label="Draw on recording"
       aria-pressed={rec.drawing}
       onClick={() => void rec.toggleDrawing()}
@@ -76,7 +71,7 @@ function DrawButton({ rec, mini = false }: { rec: Recorder; mini?: boolean }) {
       {!mini && (
         <>
           {rec.drawing ? 'Done' : 'Draw'}
-          {!rec.agent && rec.drawingKey && <Shortcut shortcut={rec.drawingKey} mac={false} />}
+          {rec.drawingKey && <Shortcut shortcut={rec.drawingKey} mac={false} />}
         </>
       )}
     </button>
@@ -91,26 +86,88 @@ function Meter({ name, enabled }: { name: 'mic' | 'system'; enabled: boolean }) 
   )
 }
 
+function VoiceStage({ rec }: { rec: Recorder }) {
+  const { preview, phase, busy, meter, muted } = rec
+  const view = useRef<HTMLCanvasElement>(null)
+  const listening = preview?.microphone && !muted.microphone && phase !== 'paused'
+  useEffect(() => {
+    const canvas = view.current
+    const ctx = canvas?.getContext('2d')
+    if (!canvas || !ctx || !listening) return
+    // Sample the post-mute meter. Never open another microphone stream for the display.
+    const levels = new Float32Array(99)
+    const gradient = ctx.createLinearGradient(0, 0, canvas.width, 0)
+    gradient.addColorStop(0, '#548dff')
+    gradient.addColorStop(1, '#93ecff')
+    ctx.fillStyle = gradient
+    const timer = window.setInterval(() => {
+      levels.copyWithin(0, 1)
+      levels[levels.length - 1] = Number(meter.current?.style.getPropertyValue('--mic') || 0)
+      ctx.clearRect(0, 0, canvas.width, canvas.height)
+      levels.forEach((value, i) => {
+        const height = 8 + Math.min(1, value) * (canvas.height - 8)
+        ctx.beginPath()
+        ctx.roundRect(i * 12, (canvas.height - height) / 2, 8, height, 4)
+        ctx.fill()
+      })
+    }, 50)
+    return () => window.clearInterval(timer)
+  }, [listening, meter])
+  if (phase === 'paused') return null
+  return (
+    <div className="voice-stage">
+      {listening ? (
+        <canvas ref={view} width={1188} height={180} aria-label="Microphone levels" />
+      ) : (
+        <div className="voice-emblem">
+          {muted.microphone && preview ? <MicrophoneSlashIcon /> : <MicrophoneIcon />}
+        </div>
+      )}
+      {busy ? (
+        <span>
+          <Spinner /> {phase === 'saving' ? 'Saving audio' : 'Connecting microphone'}
+        </span>
+      ) : !preview ? (
+        <button className="preview-btn" onClick={() => void rec.open(false)}>
+          Test microphone
+        </button>
+      ) : (
+        <strong>
+          {muted.microphone
+            ? 'Microphone muted'
+            : !preview.microphone
+              ? 'Microphone unavailable'
+              : phase === 'preview'
+                ? 'Mic test · Speak to check your level'
+                : 'Recording voice'}
+        </strong>
+      )}
+    </div>
+  )
+}
+
 function AudioMixer({ rec, info, open }: { rec: Recorder; info: StudioInfo; open: () => void }) {
   const { config, recording, preview, muted, devices, busy } = rec
   const apps = config.mix.mode === 'apps'
-  const mic = recording ? preview?.microphone && !muted.microphone : config.microphone
+  const mic = recording ? preview?.microphone && !muted.microphone : rec.voiceOnly || config.microphone
   const system = recording ? preview?.systemAudio && !muted.systemAudio : config.systemAudio
   return (
     <section className="mixer" ref={rec.meter}>
       <h3>
         <WaveformIcon weight="bold" />
-        Audio mixer
-        <button
-          className="advanced-mixer"
-          aria-label="Advanced audio"
-          title="Adjust volume and record individual apps"
-          onClick={open}
-          disabled={busy}
-        >
-          <SlidersHorizontalIcon weight="bold" />
-          <span>Advanced</span>
-        </button>
+        {rec.voiceOnly ? 'Voice input' : 'Audio mixer'}
+        {!rec.voiceOnly && (
+          <button
+            className="advanced-mixer"
+            aria-label="Advanced audio"
+            title="Adjust volume and record individual apps"
+            onClick={open}
+            disabled={busy}
+          >
+            <SlidersHorizontalIcon weight="bold" />
+            <span>Advanced</span>
+          </button>
+        )}
       </h3>
       <div className="audio-block">
         <div className="audio-line">
@@ -120,14 +177,14 @@ function AudioMixer({ rec, info, open }: { rec: Recorder; info: StudioInfo; open
           <Toggle
             label="Microphone"
             checked={Boolean(mic)}
-            disabled={busy || (recording && !preview?.microphone)}
+            disabled={busy || (rec.voiceOnly && !recording) || (recording && !preview?.microphone)}
             onChange={() => rec.toggleAudio('microphone')}
           />
         </div>
         <Select
           aria-label="Microphone device"
           value={config.micId}
-          disabled={rec.locked || !config.microphone}
+          disabled={rec.locked || (!rec.voiceOnly && !config.microphone)}
           onChange={(event) => rec.adjust({ micId: event.target.value })}
         >
           <option value="">System default</option>
@@ -141,48 +198,61 @@ function AudioMixer({ rec, info, open }: { rec: Recorder; info: StudioInfo; open
           ))}
         </Select>
       </div>
-      <div className="audio-block">
-        <div
-          className="audio-line"
-          title={
-            apps
-              ? config.mix.apps.map((app) => app.name).join(', ') || 'Choose apps in Advanced audio'
-              : info.systemAudio
-                ? 'Includes sounds from all applications'
-                : 'System audio is unavailable on this platform'
-          }
-        >
-          {system ? <SpeakerHighIcon /> : <SpeakerSlashIcon />}
-          <span>{apps ? `App audio · ${config.mix.apps.length}` : 'System audio'}</span>
-          <Meter name="system" enabled={Boolean(system)} />
-          <Toggle
-            label={apps ? 'App audio' : 'System audio'}
-            checked={Boolean(system)}
-            disabled={(!apps && !info.systemAudio) || busy || (recording && !preview?.systemAudio)}
-            onChange={() => (apps && !config.mix.apps.length ? open() : rec.toggleAudio('systemAudio'))}
-          />
+      {!rec.voiceOnly && (
+        <div className="audio-block">
+          <div
+            className="audio-line"
+            title={
+              apps
+                ? config.mix.apps.map((app) => app.name).join(', ') || 'Choose apps in Advanced audio'
+                : info.systemAudio
+                  ? 'Includes sounds from all applications'
+                  : 'System audio is unavailable on this platform'
+            }
+          >
+            {system ? <SpeakerHighIcon /> : <SpeakerSlashIcon />}
+            <span>{apps ? `App audio · ${config.mix.apps.length}` : 'System audio'}</span>
+            <Meter name="system" enabled={Boolean(system)} />
+            <Toggle
+              label={apps ? 'App audio' : 'System audio'}
+              checked={Boolean(system)}
+              disabled={(!apps && !info.systemAudio) || busy || (recording && !preview?.systemAudio)}
+              onChange={() =>
+                apps && !config.mix.apps.length ? open() : rec.toggleAudio('systemAudio')
+              }
+            />
+          </div>
+          {!apps && !info.systemAudio && (
+            <small>
+              {info.appAudio
+                ? 'Select apps in Advanced audio.'
+                : 'Choose a monitor input to capture output audio.'}
+            </small>
+          )}
         </div>
-        {!apps && !info.systemAudio && (
-          <small>
-            {info.appAudio
-              ? 'Select apps in Advanced audio.'
-              : 'Choose a monitor input to capture output audio.'}
-          </small>
-        )}
-      </div>
+      )}
     </section>
   )
 }
 
 function VideoSettings({ rec, select }: { rec: Recorder; select: () => void }) {
   const { source, locked, config, advanced, configured, plan } = rec
-  const InputIcon = advanced
-    ? FilmSlateIcon
-    : rec.agent || source.kind === 'window'
-      ? AppWindowIcon
-      : MonitorIcon
+  if (rec.voiceOnly)
+    return (
+      <section className="video-source">
+        <h3>
+          <MicrophoneIcon />
+          Voice recording
+        </h3>
+        <p className="voice-copy">Only your microphone is recorded. Screen and system audio are off.</p>
+        <button className="secondary" disabled={locked} onClick={() => void rec.changeVoiceOnly(false)}>
+          <VideoCameraIcon /> Switch to video
+        </button>
+      </section>
+    )
+  const InputIcon = advanced ? FilmSlateIcon : source.kind === 'window' ? AppWindowIcon : MonitorIcon
   const label = advanced ? (configured ? 'Edit scenes' : 'Set up scenes') : 'Choose screen or window'
-  const name = advanced ? label : rec.agent ? 'Agent window' : source.name
+  const name = advanced ? label : source.name
   return (
     <section className="video-source">
       <div className="video-mode">
@@ -276,7 +346,7 @@ function MainAction({ rec }: { rec: Recorder }) {
   return (
     <button
       className={`record ${recording ? 'stop' : ''}`}
-      disabled={rec.busy || (rec.advanced && !rec.configured)}
+      disabled={rec.busy || (!recording && !rec.voiceOnly && rec.advanced && !rec.configured)}
       onClick={() => (recording ? void rec.stop() : void rec.open(true))}
     >
       {rec.busy ? (
@@ -314,15 +384,27 @@ export function Mini({ rec }: { rec: Recorder }) {
         <DotsSixVerticalIcon className="grip" />
         <div className="mini-status">
           <Timer rec={rec} />
-          {rec.agent ? (
-            <span className="mini-live">Agent recording</span>
+          {rec.voiceOnly ? (
+            <span className={rec.warning || rec.muted.microphone ? 'mini-error' : 'mini-live'}>
+              {rec.warning
+                ? 'Check microphone'
+                : rec.muted.microphone
+                  ? 'Microphone muted'
+                  : 'Voice only'}
+            </span>
           ) : rec.relay?.phase === 'error' || rec.warning ? (
             <span className="mini-error">Check inputs or T3</span>
           ) : (
             rec.live && <span className="mini-live">Live to T3 · {rec.relay?.sent || 0} sent</span>
           )}
         </div>
-        <DrawButton rec={rec} mini />
+        {rec.voiceOnly ? (
+          <div ref={rec.meter} className="mini-voice">
+            <Meter name="mic" enabled={!!mic && !rec.muted.microphone} />
+          </div>
+        ) : (
+          <DrawButton rec={rec} mini />
+        )}
         {mic && (
           <button
             className="icon"
@@ -347,18 +429,18 @@ export function Mini({ rec }: { rec: Recorder }) {
           <CornersOutIcon />
         </button>
       </div>
-      {rec.advanced && rec.configured && <SceneStrip rec={rec} mini />}
+      {!rec.voiceOnly && rec.advanced && rec.configured && <SceneStrip rec={rec} mini />}
     </main>
   )
 }
 
 function DeliveryMode({ rec, open, info }: { rec: Recorder; open: () => void; info: StudioInfo }) {
   const { live, relay, locked, recording } = rec
-  if (rec.agent)
+  if (rec.voiceOnly)
     return (
       <div className="mode-copy">
-        <strong>Local capture</strong>
-        <p>Audio and live sharing are off for this recording.</p>
+        <strong>Send after recording</strong>
+        <p>Review the audio, choose a thread or copy a prompt when you stop. Live clips are off.</p>
       </div>
     )
   if (relay?.phase === 'error' && recording) {
@@ -421,18 +503,19 @@ export function Studio({
   openMixer: () => void
   settings: () => void
 }) {
-  const { preview, phase, config, recording } = rec
+  const { preview, phase, config, recording, voiceOnly } = rec
+  const shortcut = voiceOnly ? info.voiceShortcut : info.shortcut
   const [wide, setWide] = useState(false)
   const [ratio, setRatio] = useState(0)
   const expanded = wide || rec.drawing
-  const live = Boolean(!rec.agent && rec.live && recording && rec.relay?.phase !== 'error')
+  const live = Boolean(!voiceOnly && rec.live && recording && rec.relay?.phase !== 'error')
   const setup = rec.advanced && !rec.configured
   const caption = {
     idle: 'Standby',
     opening: 'Connecting',
     preview: 'Preview',
     starting: 'Starting',
-    recording: rec.agent ? 'Agent recording' : live ? 'Live to T3' : 'Recording',
+    recording: live ? 'Live to T3' : 'Recording',
     paused: 'Paused',
     saving: 'Saving',
   }[phase]
@@ -446,9 +529,16 @@ export function Studio({
   }, [wide, rec.drawing])
   return (
     <main className={`studio ${expanded ? 'wide-stage' : ''}`}>
-      <section className={`canvas ${preview ? 'on' : ''}`} aria-label="Recording preview">
+      <section
+        className={`canvas ${preview ? 'on' : ''} ${voiceOnly ? 'voice-canvas' : ''}`}
+        aria-label="Recording preview"
+      >
         <div className="stage">
-          {preview && <Stream stream={preview.stream} onResize={setRatio} />}
+          {voiceOnly ? (
+            <VoiceStage rec={rec} />
+          ) : (
+            preview && <Stream stream={preview.stream} onResize={setRatio} />
+          )}
           {preview && rec.drawingStarted && (
             <div
               className="ink-image"
@@ -467,6 +557,25 @@ export function Studio({
               {caption}
             </div>
             <div className="stage-tools">
+              {!recording && (
+                <button
+                  className="stage-action voice-toggle"
+                  disabled={rec.locked}
+                  aria-pressed={voiceOnly}
+                  aria-label="Voice only"
+                  title={
+                    voiceOnly
+                      ? 'Switch back to video'
+                      : rec.live
+                        ? 'Switching to voice clears your live clip setup'
+                        : 'Record just your microphone'
+                  }
+                  onClick={() => void rec.changeVoiceOnly(!voiceOnly)}
+                >
+                  <MicrophoneIcon size={16} />
+                  Voice only
+                </button>
+              )}
               {phase === 'preview' && (
                 <button className="stage-action" onClick={() => void rec.closePreview()}>
                   <EyeSlashIcon size={16} />
@@ -488,15 +597,23 @@ export function Studio({
                   Cancel
                 </button>
               )}
-              <div className="stage-spec">
-                {preview
-                  ? `${preview.width} × ${preview.height}`
-                  : config.maxHeight
-                    ? `${config.maxHeight}p`
-                    : 'Native'}
-                <i aria-hidden />
-                {config.fps} fps
-              </div>
+              {voiceOnly ? (
+                <div className="stage-spec">
+                  Opus
+                  <i aria-hidden />
+                  WebM
+                </div>
+              ) : (
+                <div className="stage-spec">
+                  {preview
+                    ? `${preview.width} × ${preview.height}`
+                    : config.maxHeight
+                      ? `${config.maxHeight}p`
+                      : 'Native'}
+                  <i aria-hidden />
+                  {config.fps} fps
+                </div>
+              )}
               <button
                 className="stage-action expand"
                 aria-label={wide ? 'Show controls' : 'Expand preview'}
@@ -507,7 +624,7 @@ export function Studio({
               </button>
             </div>
           </div>
-          {!preview && (
+          {!voiceOnly && !preview && (
             <div className="empty-stage">
               {rec.busy ? (
                 <div className="preview-btn">
@@ -542,7 +659,7 @@ export function Studio({
           )}
         </div>
 
-        {rec.advanced && rec.configured && <SceneStrip rec={rec} />}
+        {!voiceOnly && rec.advanced && rec.configured && <SceneStrip rec={rec} />}
         <div className="transport">
           <Timer rec={rec} />
           <div className="transport-actions">
@@ -550,7 +667,28 @@ export function Studio({
             <MainAction rec={rec} />
           </div>
           {recording ? (
-            <DrawButton rec={rec} />
+            voiceOnly ? (
+              <button
+                className="keys-wrap draw-button"
+                aria-label="Toggle microphone"
+                aria-pressed={!rec.muted.microphone}
+                onClick={() => rec.toggleAudio('microphone')}
+              >
+                {rec.muted.microphone ? (
+                  <>
+                    <MicrophoneSlashIcon />
+                    Unmute
+                  </>
+                ) : (
+                  <>
+                    <MicrophoneIcon />
+                    Mute
+                  </>
+                )}
+              </button>
+            ) : (
+              <DrawButton rec={rec} />
+            )
           ) : (
             <button
               type="button"
@@ -561,8 +699,8 @@ export function Studio({
               title="Start or stop from any app. Change shortcut in Settings."
             >
               <KeyboardIcon size={20} />
-              {info.shortcut ? (
-                <Shortcut shortcut={info.shortcut} mac={info.platform === 'darwin'} />
+              {shortcut ? (
+                <Shortcut shortcut={shortcut} mac={info.platform === 'darwin'} />
               ) : (
                 <span>Set shortcut</span>
               )}

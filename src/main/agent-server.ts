@@ -46,11 +46,11 @@ export class AgentServer {
   private readonly file: string
   private current?: Session
   private pending?: Promise<void>
-  private busy = false
+  private busy = new Set<string>()
 
   constructor(
     private readonly dataDir: string,
-    private readonly run: (command: AgentCommand) => Promise<unknown>,
+    private readonly run: (command: AgentCommand, key: string) => Promise<unknown>,
   ) {
     this.file = join(dataDir, 'agent-endpoint.json')
   }
@@ -174,10 +174,15 @@ export class AgentServer {
     }
     if (this.current !== session || !authenticated(request?.token, session.token))
       return send(client, { ok: false, error: 'Framecue access denied.' })
-    if (this.busy) return send(client, { ok: false, error: 'Another Framecue command is in progress.' })
-    this.busy = true
+    const key = request.session ?? ''
+    if (typeof key !== 'string' || (key && !/^[a-f0-9]{64}$/.test(key)))
+      return send(client, { ok: false, error: 'Invalid session key.' })
+    if (key && this.busy.has(key) && request.command?.action !== 'start')
+      return send(client, { ok: false, error: 'Another Framecue command is in progress.' })
+    const owner = request.command?.action === 'start' ? randomBytes(32).toString('hex') : key
+    if (owner) this.busy.add(owner)
     try {
-      const result = await this.run(parseAgentCommand(request.command))
+      const result = await this.run(parseAgentCommand(request.command), owner)
       send(client, { ok: true, result: result ?? null })
     } catch (error) {
       send(client, {
@@ -185,7 +190,7 @@ export class AgentServer {
         error: error instanceof Error ? error.message : 'Framecue command failed.',
       })
     } finally {
-      this.busy = false
+      this.busy.delete(owner)
     }
   }
 }

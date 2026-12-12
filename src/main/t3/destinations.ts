@@ -214,6 +214,7 @@ export class Destinations {
     text: string,
     signal?: AbortSignal,
     files: string[] = [],
+    voiceOnly = false,
   ): Promise<T3Delivery> {
     const { environmentId: id } = target
     signal?.throwIfAborted()
@@ -221,10 +222,10 @@ export class Destinations {
     if (id === undefined) {
       receipt = await this.host.send(target, text, signal)
     } else {
-      if (!files.length) throw new Error('The selected environment needs a video attachment.')
+      if (!files.length) throw new Error('The selected environment needs a recording attachment.')
       const remote = this.remote(id, await this.recheck(id))
       signal?.throwIfAborted()
-      receipt = { ...(await remote.send(target, text, files, signal)), environmentId: id }
+      receipt = { ...(await remote.send(target, text, files, signal, voiceOnly)), environmentId: id }
     }
     if (receipt.status !== 'answered') await this.remember(target, receipt)
     return receipt
