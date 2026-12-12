@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#0c0f15">
+  <meta name="color-scheme" content="dark">
+  <title>Framecue · Phone transfer</title>
+  <style>
+    *{box-sizing:border-box}
+    html{background:#0c0f15;color:#f5f8ff;-webkit-text-size-adjust:100%;overscroll-behavior:none;scrollbar-color:#445069 #0c0f15}
+    body{margin:0;min-height:100dvh;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;letter-spacing:-.012em}
+    main{max-width:506px;margin:auto;padding:calc(22px + env(safe-area-inset-top,0px)) max(22px,env(safe-area-inset-right,0px)) calc(26px + env(safe-area-inset-bottom,0px)) max(22px,env(safe-area-inset-left,0px))}
+    header,.note,summary,label,button{display:flex;align-items:center;gap:11px}
+    header{font-size:21px;font-weight:650;letter-spacing:-.035em}
+    .horizon{width:100%;display:block;border-radius:14px;margin:26px 0 23px}
+    h1{font-size:31px;line-height:1.13;letter-spacing:-.038em;font-weight:660;margin:0 0 12px;text-wrap:balance}
+    p{margin:0;color:#aab6cb;text-wrap:pretty}
+    section{margin-top:24px}
+    label,button,summary{position:relative;cursor:pointer;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+    label,button{border-radius:12px;border:1px solid #354052;min-height:56px;padding:14px 16px;background:#1d222d;color:#f5f8ff;width:100%;font:inherit;font-weight:600;letter-spacing:-.015em;transition:transform .12s ease-out,background-color .12s ease-out}
+    svg{flex-shrink:0}
+    label svg,.note svg,.help{color:#8cb4ff}
+    label svg:last-of-type{margin-left:auto;color:#9da9bf}
+    label>span{min-width:0}
+    label small{display:block;font-weight:400;font-size:14px;color:#aab6cb;overflow-wrap:anywhere;margin-top:3px;letter-spacing:0;font-variant-numeric:tabular-nums}
+    input{position:absolute;inset:0;opacity:0;width:100%;height:100%;font-size:16px;cursor:pointer}
+    button{margin-top:14px;justify-content:center;gap:9px;color:white;background:#3669ed;border-color:#5280f5}
+    button:disabled{background:#213154;color:#b1bfdb;border-color:#2d416c;cursor:default}
+    #cancel{background:#151922;border-color:#354052}
+    @media (hover:hover) and (pointer:fine){label:hover,#cancel:hover{background:#272f3e}button:enabled:hover{background:#2457d5}summary:hover{color:#8cb4ff}}
+    button:active:enabled,label:active,summary:active{transform:scale(.98)}
+    label:focus-within,:focus-visible{outline:2px solid #8cb4ff;outline-offset:4px}
+    ::selection{background:#345da8;color:white}
+    details{border-block:1px solid #2b3140;margin:25px 0 19px}
+    summary{list-style:none;padding:17px 0;color:#e1e8f4;font-size:15px;line-height:1.4;font-weight:550;min-height:56px}
+    summary::-webkit-details-marker{display:none}
+    summary svg:last-child{margin-left:auto;color:#9da9bf}
+    details[open] summary svg:last-child{transform:rotate(180deg)}
+    details p{font-size:15px;margin-bottom:16px}
+    b{color:#edf3ff;font-weight:600}
+    .note{align-items:flex-start;color:#9da9bf;font-size:14px;letter-spacing:0}
+    .note svg{margin-top:2px}
+    progress{accent-color:#5888ff;width:100%;height:10px;margin-top:24px;border:0;border-radius:5px;overflow:hidden}
+    progress::-webkit-progress-bar{background:#1d222d}
+    progress::-webkit-progress-value{background:#5888ff;border-radius:5px}
+    #status:not(:empty){margin:16px 0;color:#8cb4ff;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+    #form:not([hidden])~#status{color:#ffb5ad}
+    [hidden]{display:none!important}
+    @media(max-width:350px){main{padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}h1{font-size:28px}label{padding-inline:12px;gap:8px}label small{font-size:13px}summary{font-size:14px;gap:8px}}
+    @media(max-height:700px){.horizon{height:82px;object-fit:cover;margin:18px 0}main{padding-top:calc(16px + env(safe-area-inset-top,0px))}}
+    @media(max-height:440px){.horizon{display:none}header{margin-bottom:20px}}
+    @media(prefers-reduced-motion:reduce){button,label,summary{transition:none!important;transform:none!important}}
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <svg width="33" height="33" viewBox="0 0 36 36" aria-hidden="true">
+        <rect width="36" height="36" fill="#3669ed" rx="10"/>
+        <path d="M8 14V10Q8 8 10 8H14M22 8H26Q28 8 28 10V14M28 22V26Q28 28 26 28H22M14 28H10Q8 28 8 26V22" stroke="white" fill="none" stroke-width="2.25" stroke-linecap="round"/>
+        <circle cx="18" cy="18" r="5.6" fill="white"/>
+      </svg>
+      Framecue
+    </header>
+    <svg class="horizon" viewBox="0 0 360 112" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+        <defs>
+          <linearGradient id="sky" x2="0" y2="1">
+            <stop stop-color="#13224d"/><stop offset=".58" stop-color="#446edf"/><stop offset="1" stop-color="#b2cbff"/>
+          </linearGradient>
+          <linearGradient id="lake" x2="0" y2="1">
+            <stop stop-color="#4972d2"/><stop offset="1" stop-color="#11204c"/>
+          </linearGradient>
+        </defs>
+        <rect width="360" height="112" fill="url(#sky)"/>
+        <g fill="#c6daff">
+          <circle cx="23" cy="21" r=".75"/><circle cx="106" cy="13" r="1"/><circle cx="143" cy="37" r=".8"/>
+          <circle cx="186" cy="17" r=".6"/><circle cx="316" cy="26" r=".8"/><circle cx="276" cy="11" r=".6"/>
+          <path d="M56 18h1v5h-1zM54 20h5v1h-5zM220 26h1v3h-1z"/>
+        </g>
+        <circle cx="249" cy="43" r="19" fill="#ecf1ff"/>
+        <path fill="#5277cf" d="M0 64L49 39 110 64 156 44 185 60 196 54 206 57 238 41 282 63 360 42V87H0Z"/>
+        <path fill="#95b8fc" d="M184 66L238 41 221 55 223 56 196 69ZM126 57L156 44 144 54 145 56 129 61Z"/>
+        <path fill="#2a4d9d" d="M0 61L46 49 89 27 121 51 149 57 182 74 223 66 252 53 273 57 303 38 329 48 360 41V89H0Z"/>
+        <path fill="#789ce9" d="M89 27L113 47 102 43 114 56 98 47 93 47ZM303 38L287 54 279 56 286 50 259 65Z"/>
+        <path fill="#1d367c" d="M0 65L56 45 89 27 69 51 75 50 39 76ZM360 34L314 49 303 38 313 54 278 71 231 78 360 81Z"/>
+        <path fill="url(#lake)" d="M0 76H360V112H0Z"/>
+        <path fill="#93baff" d="M180 76H261L224 78H206ZM163 81H220L184 82ZM202 85H244L219 86ZM124 89H193L166 90ZM174 96H233L194 97Z"/>
+        <path fill="#112452" d="M0 46L26 51 52 65 96 69 132 78 173 81 0 85ZM360 49L334 52 293 66 265 71 239 79 360 83Z"/>
+        <path fill="#0c1631" d="M0 61L28 67 54 80 114 88 149 92 86 94 0 105ZM360 58L320 70 284 76 263 86 316 86 360 93Z"/>
+        <path fill="#090f20" d="M0 85L27 89 72 102 118 112H0ZM360 71L345 78 312 92 232 106 205 112H360Z"/>
+      </svg>
+    <h1>Send a recording<br>to your computer</h1>
+    <p id="lead">Review the video on your desktop before you decide whether to send it to T3 Code.</p>
+    <section id="form">
+      <label>
+        <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="M10 9L15 12L10 15Z" fill="currentColor"/></svg>
+        <span><span id="choose">Choose video</span><small id="meta">MP4, MOV or WebM · Up to 2 GB</small></span>
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 4L13 10L7 16"/></svg>
+        <input id="video" aria-label="Choose a recording" aria-describedby="meta" type="file" accept="video/mp4,video/quicktime,video/webm,.mov,.mp4,.webm">
+      </label>
+      <button id="submit" disabled>
+        <svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="13" rx="2"/><path d="M8 20.5H16M12 17V20M12 13V7M9 10L12 7L15 10"/></svg>
+        Send to desktop
+      </button>
+    </section>
+    <progress id="progress" max="100" value="0" aria-label="Video transfer" hidden></progress>
+    <p id="status" role="status" aria-live="polite"></p>
+    <button id="cancel" hidden>Cancel transfer</button>
+    <details id="guide">
+      <summary>
+        <svg class="help" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9 9.5a3 3 0 1 1 4.5 2.6Q12 13 12 14.2M12 17h.01"/></svg>
+        How to record your screen and voice
+        <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7L10 13L16 7"/></svg>
+      </summary>
+      <p><b>iPhone or iPad</b><br>Open Control Center. Hold Screen Recording, turn on Microphone and start. Tap the recording indicator to stop. Find the video in Photos.</p>
+      <p><b>Android</b><br>Open Quick Settings. Tap Screen recorder, enable your microphone and start. Stop from the notification, then select the saved video here.</p>
+    </details>
+    <small class="note">
+      <svg width="20" height="19" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" aria-hidden="true"><path d="M2 8a15 15 0 0 1 20 0M5.5 12a10 10 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 19h.01"/></svg>
+      Keep this page open while sending. Use a private Wi-Fi network you trust.
+    </small>
+    <noscript>Turn on JavaScript to send your video.</noscript>
+  </main>
+  <script src="/send.js"></script>
+</body>
+</html>

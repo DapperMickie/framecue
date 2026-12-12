@@ -1,0 +1,53 @@
+appId: studio.framecue.desktop
+productName: Framecue
+directories:
+  output: release
+toolsets:
+  appimage: '1.0.3'
+files:
+  - dist/**
+  - '!dist/media/**'
+  - package.json
+extraResources:
+  - from: dist/media
+    to: media
+  - from: dist/Third-party-notices.txt
+    to: Third-party-notices.txt
+  - from: node_modules/ffmpeg-static
+    to: media
+    filter:
+      - ffmpeg
+      - ffmpeg.exe
+      - ffmpeg*.LICENSE
+      - ffmpeg*.README
+  - from: node_modules/@fontsource-variable/geist/LICENSE
+    to: Geist-LICENSE.txt
+  - from: node_modules/@fontsource-variable/geist-mono/LICENSE
+    to: GeistMono-LICENSE.txt
+  - from: node_modules/@phosphor-icons/react/LICENSE
+    to: Phosphor-LICENSE.txt
+asar: true
+npmRebuild: false
+artifactName: 'Framecue-${version}-${os}-${arch}.${ext}'
+win:
+  target: zip
+  icon: build/icon.png
+mac:
+  target: dmg
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  category: public.app-category.productivity
+  icon: build/icon.png
+  extendInfo:
+    NSMicrophoneUsageDescription: Framecue records your narration when you enable the microphone.
+    NSAudioCaptureUsageDescription: Framecue records the sounds playing on this Mac when you enable system audio.
+    NSScreenCaptureUsageDescription: Framecue uses the display or window you choose to record your walkthrough.
+  binaries:
+    - Contents/Resources/media/ffmpeg
+    - Contents/Resources/media/framecue-audio
+linux:
+  syncDesktopName: true
+  target: AppImage
+  icon: build/icon.png
+  category: AudioVideo
+  synopsis: Screen and voice recorder for T3 Code

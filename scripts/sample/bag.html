@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <title>Stillform • Shopping bag</title>
+    <style>
+      @font-face { font-family: Geist; font-weight: 100 900; src: url(data:font/woff2;base64,FONT_DATA) }
+      * { box-sizing: border-box }
+      body {
+        margin: 0; width: 1280px; height: 720px; overflow: hidden;
+        background: #fffefa; color: #222720;
+        font: 470 20px/1.3 Geist, sans-serif; font-variant-numeric: tabular-nums;
+        letter-spacing: -.025em; cursor: none;
+      }
+      header, .logo, nav, .bag, h1, .item, .stepper, .back, .row, .checkout, .secure {
+        display: flex; align-items: center;
+      }
+      header {
+        height: 96px; padding: 0 84px; border-bottom: 1px solid #e1e2db;
+        justify-content: space-between;
+      }
+      .logo { font-weight: 680; font-size: 34px; letter-spacing: -.065em; gap: 10px }
+      nav { gap: 40px; font-size: 18px; margin-right: 70px }
+      .bag { gap: 10px; font-size: 18px; font-weight: 570 }
+      .bag span {
+        background: #223b31; color: white; font-size: 16px; font-weight: 570;
+        width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+      }
+      main { margin: 62px 84px; display: grid; grid-template-columns: 650px 390px; gap: 72px }
+      h1 { margin: 0; font-size: 52px; font-weight: 560; letter-spacing: -.055em; gap: 20px }
+      h1 span { color: #666d63; font-size: 21px; font-weight: 420; letter-spacing: -.025em; padding-top: 12px }
+      .item { border-block: 1px solid #dcded5; margin: 33px 0; padding: 32px 0; gap: 32px }
+      .photo { width: 209px; height: 209px; border-radius: 18px; overflow: hidden }
+      h2 { margin: 0; font-size: 28px; letter-spacing: -.04em; font-weight: 570 }
+      .details { flex: 1 }
+      p { margin: 7px 0 0; font-size: 18px; color: #656960; font-weight: 420 }
+      .line-price { align-self: flex-start; font-size: 23px; font-weight: 560; margin-top: 12px }
+      .stepper {
+        width: 175px; height: 54px; margin-top: 29px; justify-content: space-between;
+        border: 1.5px solid #bec3b8; border-radius: 28px; padding: 4px; font-size: 23px; font-weight: 630;
+      }
+      button {
+        height: 44px; width: 44px; background: transparent; color: inherit;
+        display: grid; place-items: center; border: 0; border-radius: 50%; cursor: none;
+      }
+      button svg { width: 22px; height: 22px }
+      button.hover { background: #dde4db; color: #1b3929 }
+      .back { font-size: 18px; gap: 11px; color: #274435; font-weight: 540 }
+      aside { background: #f3f3ec; padding: 32px; border-radius: 22px; align-self: start; margin-top: 6px }
+      aside h2 { font-size: 27px; margin-bottom: 29px }
+      .row { font-size: 19px; justify-content: space-between; margin-bottom: 18px }
+      .row.total { border-top: 1px solid #cfd4ca; margin: 25px 0 27px; padding-top: 25px; font-size: 25px; font-weight: 610 }
+      .checkout { background: #204535; color: white; border-radius: 13px; padding: 0 22px; height: 62px; justify-content: space-between; font-weight: 560 }
+      .secure { font-size: 15px; color: #59665b; margin-top: 18px; justify-content: center; gap: 8px }
+      #cursor, #ripple { pointer-events: none; position: absolute; top: 0; left: 0 }
+      #cursor { transform: translate(340px, 250px); filter: drop-shadow(1px 2px 2px #1e27194f) }
+      #ripple { width: 68px; height: 68px; border: 3px solid #c99323; border-radius: 50%; opacity: 0 }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="logo">
+        <svg width="37" height="37" viewBox="0 0 40 40" fill="#204535" aria-hidden="true">
+          <path d="M1 19Q1 1 19 1V19ZM21 1Q39 1 39 19H21ZM1 21H19V39Q1 39 1 21ZM21 21H39Q39 39 21 39Z"/>
+        </svg>
+        Stillform
+      </div>
+      <nav><span>Lighting</span><span>Furniture</span><span>Objects</span></nav>
+      <div class="bag">
+        <svg width="25" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 7H20L21 22H3ZM8 10V6A4 4 0 0 1 16 6V10"/></svg>
+        Bag <span id="badge">2</span>
+      </div>
+    </header>
+    <main>
+      <section>
+        <h1>Shopping bag <span id="items">2 items</span></h1>
+        <div class="item">
+          <svg class="photo" viewBox="0 0 240 240" aria-label="Marigold table lamp">
+            <defs>
+              <linearGradient id="wall" x1="0" x2="1" y1="0" y2="1">
+                <stop stop-color="#f8efe2"/><stop offset="1" stop-color="#e0cdb6"/>
+              </linearGradient>
+              <linearGradient id="base" x1="0" x2="1">
+                <stop stop-color="#aa5b04"/><stop offset=".18" stop-color="#f7ad21"/><stop offset=".28" stop-color="#ffd765"/><stop offset=".48" stop-color="#f8b927"/><stop offset=".88" stop-color="#cf7908"/><stop offset="1" stop-color="#975006"/>
+              </linearGradient>
+              <radialGradient id="dome" cx=".28" cy=".2" r=".80">
+                <stop stop-color="#ffeb94"/><stop offset=".33" stop-color="#ffca37"/><stop offset=".7" stop-color="#e7980a"/><stop offset="1" stop-color="#b86206"/>
+              </radialGradient>
+              <radialGradient id="glow"><stop stop-color="#fffad2"/><stop offset="1" stop-color="#ffedac" stop-opacity="0"/></radialGradient>
+              <filter id="soft" x="-60%" y="-100%" width="220%" height="300%"><feGaussianBlur stdDeviation="7"/></filter>
+            </defs>
+            <rect width="240" height="240" fill="url(#wall)"/>
+            <ellipse cx="104" cy="142" rx="113" ry="80" fill="url(#glow)"/>
+            <ellipse cx="147" cy="202" rx="78" ry="10" fill="#764911" opacity=".23" filter="url(#soft)"/>
+            <path d="M140 191C192 197 197 178 249 182" fill="none" stroke="#573819" stroke-width="2.7"/>
+            <ellipse cx="119" cy="197" rx="48" ry="9" fill="#764911" opacity=".48"/>
+            <path d="M74 186H164V195C162 206 76 206 74 195Z" fill="url(#base)"/>
+            <ellipse cx="119" cy="186" rx="45" ry="8" fill="#ffc638"/>
+            <path d="M109 93H129V164Q129 179 143 185C144 191 94 191 95 185Q109 179 109 164Z" fill="url(#base)"/>
+            <ellipse cx="119" cy="109" rx="79" ry="10" fill="#b55f00"/>
+            <ellipse cx="119" cy="108" rx="74" ry="7" fill="#fff4b1"/>
+            <path d="M40 109A79 78 0 0 1 198 109Q130 100 40 109Z" fill="url(#dome)"/>
+            <path d="M43 101Q110 94 195 101" fill="none" stroke="#fece52" stroke-width="1.1" opacity=".65"/>
+            <ellipse cx="82" cy="53" rx="17" ry="4" transform="rotate(-30 82 53)" fill="#fff1bc" opacity=".65" filter="url(#soft)"/>
+          </svg>
+          <div class="details">
+            <h2>Halo table lamp</h2>
+            <p>Marigold</p>
+            <p>$48.00 each</p>
+            <div class="stepper">
+              <button aria-label="Decrease"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 12H20"/></svg></button>
+              <span id="quantity">2</span>
+              <button id="plus" aria-label="Increase"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path d="M4 12H20M12 4V20"/></svg></button>
+            </div>
+          </div>
+          <span class="line-price" data-price>$96.00</span>
+        </div>
+        <div class="back">
+          <svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M4 12H21M11 5L4 12L11 19"/></svg>
+          Continue shopping
+        </div>
+      </section>
+      <aside>
+        <h2>Order summary</h2>
+        <div class="row">Subtotal<span data-price>$96.00</span></div>
+        <div class="row">Shipping<span>Free</span></div>
+        <div class="row total">Total<span data-price>$96.00</span></div>
+        <div class="checkout">
+          Checkout
+          <svg width="22" height="22" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M3 12H21M14 5L21 12L14 19"/></svg>
+        </div>
+        <div class="secure">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="10" width="16" height="12" rx="2"/><path d="M7 10V7A5 5 0 0 1 17 7V10"/></svg>
+          Secure checkout
+        </div>
+      </aside>
+    </main>
+    <div id="ripple"></div>
+    <svg id="cursor" width="30" height="37" viewBox="0 0 30 37">
+      <path d="M2 2L26 20L16 21L21 32L15 35L10 24L3 31Z" fill="#10120f" stroke="#fff" stroke-width="2.25" stroke-linejoin="round"/>
+    </svg>
+    <script>
+      const byId = id => document.getElementById(id)
+      const button = byId('plus')
+      const pointer = byId('cursor')
+      const ripple = byId('ripple')
+      window.presses = 0
+      button.addEventListener('click', () => {
+        window.presses++
+        // The entire point of the example is the incorrect increment.
+        const quantity = Number(byId('quantity').textContent) + 2
+        byId('items').textContent = quantity + ' items'
+        byId('quantity').textContent = byId('badge').textContent = quantity
+        for (const price of document.querySelectorAll('[data-price]')) {
+          price.textContent = '$' + (quantity * 48).toFixed(2)
+        }
+        for (const el of document.querySelectorAll('[data-price], #quantity, #badge')) {
+          el.animate([{ transform: 'scale(1.16)' }, { transform: 'scale(1)' }], { duration: 370, easing: 'ease-out' })
+        }
+        button.animate([{ background: '#aec9b4' }, { background: '#dde4db' }], 300)
+        ripple.animate([{ opacity: 1, transform: 'scale(.5)' }, { opacity: 0, transform: 'scale(1.5)' }], 520)
+      })
+      window.walkthrough = ({ origin, clickMs, totalMs }) => {
+        const box = button.getBoundingClientRect()
+        const x = box.left + box.width / 2
+        const y = box.top + box.height / 2
+        ripple.style.left = (x - 34) + 'px'
+        ripple.style.top = (y - 34) + 'px'
+        const after = (ms, task) => setTimeout(task, Math.max(0, origin + ms - Date.now()))
+        after(0, () => {
+          const point = (ms, left, top) => ({
+            offset: ms / totalMs,
+            transform: 'translate(' + left + 'px,' + top + 'px)',
+            easing: 'cubic-bezier(.36,.03,.24,1)',
+          })
+          pointer.animate([
+            point(0, 340, 250),
+            point(500, 343, 259),
+            point(1700, 409, 510),
+            point(clickMs - 1250, 409, 510),
+            point(clickMs - 300, x - 1, y + 1),
+            point(clickMs + 450, x - 1, y + 1),
+            point(clickMs + 1100, 433, 507),
+            point(clickMs + 1800, 433, 507),
+            point(clickMs + 3100, 1054, 408),
+            point(totalMs, 1054, 408),
+          ], { duration: totalMs, fill: 'forwards' })
+        })
+        after(clickMs - 315, () => button.classList.add('hover'))
+        after(clickMs, () => button.click())
+        after(clickMs + 490, () => button.classList.remove('hover'))
+      }
+    </script>
+  </body>
+</html>

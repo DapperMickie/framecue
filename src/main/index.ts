@@ -1,0 +1,466 @@
+import {
+  app,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  powerSaveBlocker,
+  protocol,
+  shell,
+  type BrowserWindow,
+} from 'electron'
+import { existsSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type {
+  FileOverrides,
+  LiveConfig,
+  RecorderCommand,
+  RelayState,
+  StudioBridge,
+  StudioInfo,
+} from '../shared/bridge'
+import type { T3Target } from '../shared/types'
+import { messageOf } from '../shared/format'
+import { RecordingLibrary } from './library'
+import { AppAudio } from './app-audio'
+import { Importer } from './importer'
+import { Hotkeys } from './hotkeys'
+import { SendHistory } from './history'
+import { networks } from './phone'
+import { LiveRelay, removeLiveParts } from './live'
+import {
+  checkedPaths,
+  chooseSetting,
+  readPaths,
+  readFiles,
+  savePaths,
+  saveFiles,
+  validateFiles,
+} from './preferences'
+import { cleanNote, recordingPrompt } from './prompt'
+import { SourcePicker, supportSystemAudio, usePortal } from './sources'
+import { desktopThreadLink, T3Client } from './t3'
+import { videoResponse } from './video'
+import { createStudio, WindowControls } from './window'
+
+const entry = join(__dirname, '../renderer/index.html')
+const mac = process.platform === 'darwin'
+const mediaScheme = 'framecue-video'
+app.setName('Framecue')
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: mediaScheme,
+    privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true },
+  },
+])
+
+function resolveMedia(binary: 'ffmpeg' | 'framecue-audio') {
+  const name = binary + (process.platform === 'win32' ? '.exe' : '')
+  const path = app.isPackaged
+    ? join(process.resourcesPath, 'media', name)
+    : binary === 'ffmpeg'
+      ? join(app.getAppPath(), 'node_modules', 'ffmpeg-static', name)
+      : join(app.getAppPath(), 'native', 'audio', 'out', process.platform + '-' + process.arch, name)
+  return existsSync(path) ? path : undefined
+}
+
+function targetOf(value: T3Target): T3Target {
+  if (!value || typeof value.projectId !== 'string' || !value.projectId)
+    throw new Error('Choose a project.')
+  const { projectId } = value
+  if (value.kind === 'existing' && typeof value.threadId === 'string' && value.threadId)
+    return { kind: 'existing', projectId, threadId: value.threadId }
+  if (value.kind === 'new' && typeof value.title === 'string' && value.title.length <= 160) {
+    const { provider, model, options } = value
+    if (
+      (provider !== undefined && (typeof provider !== 'string' || provider.length > 128)) ||
+      (model !== undefined && (typeof model !== 'string' || model.length > 256)) ||
+      (options !== undefined &&
+        (!options ||
+          typeof options !== 'object' ||
+          Array.isArray(options) ||
+          Object.keys(options).length > 16))
+    )
+      throw new Error('Choose a valid model and options.')
+    return { kind: 'new', projectId, title: value.title, provider, model, options }
+  }
+  throw new Error('Choose a thread or create a new one.')
+}
+
+function hostCommands(win: BrowserWindow) {
+  return function handle<K extends Exclude<keyof StudioBridge, 'onCommand' | 'onRelay' | 'onImport'>>(
+    name: K,
+    handler: StudioBridge[K],
+  ) {
+    ipcMain.handle('studio:' + name, (event, ...args: unknown[]) => {
+      if (
+        win.isDestroyed() ||
+        event.sender !== win.webContents ||
+        event.senderFrame !== win.webContents.mainFrame ||
+        event.senderFrame.url !== pathToFileURL(entry).href
+      )
+        throw new Error('Invalid recorder window.')
+      return Reflect.apply(handler, null, args)
+    })
+  }
+}
+
+async function start() {
+  const configuredDir = process.env.FRAMECUE_RECORDINGS
+  const defaultDir =
+    configuredDir && isAbsolute(configuredDir) ? configuredDir : join(app.getPath('videos'), 'Framecue')
+  function media(options: FileOverrides) {
+    const directory = options.directory || defaultDir
+    const ffmpegPath = options.ffmpegPath || resolveMedia('ffmpeg')
+    const audioPath = options.audioPath || resolveMedia('framecue-audio')
+    const audio = new AppAudio(audioPath)
+    const library = new RecordingLibrary({
+      directory,
+      ffmpegPath,
+      filenamePrefix: options.filenamePrefix,
+    })
+    return { directory, ffmpegPath, audioPath, audio, library }
+  }
+  let files = await readFiles()
+  let { directory, ffmpegPath, audioPath, audio, library } = media(files)
+  let paths = await readPaths()
+  let client = new T3Client(paths)
+  let history = new SendHistory(app.getPath('userData'), paths)
+  let active: string | undefined
+  let quitting = false
+  let closing = false
+  let finalizing = false
+  let armed: LiveConfig | undefined
+  let relay: LiveRelay | undefined
+  let blocker: number | undefined
+  let delivery = false
+  let configuring = false
+
+  const win = createStudio()
+  const controls = new WindowControls(win)
+  const picker = new SourcePicker(win)
+  win.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
+    if (isMainFrame && !isSameDocument) audio.stop()
+  })
+  win.on('closed', () => audio.stop())
+  app.on('will-quit', () => audio.stop())
+  let importer = new Importer(win, library, ffmpegPath)
+  const handle = hostCommands(win)
+  const command = (action: RecorderCommand) => {
+    if (!win.isDestroyed()) win.webContents.send('studio-command', action)
+  }
+  const report = (state: RelayState) => {
+    if (!win.isDestroyed()) win.webContents.send('studio-relay', state)
+  }
+  const hotkeys = new Hotkeys(win, () => command('toggle'))
+  await hotkeys.register()
+  const background = process.argv.includes('--background') && hotkeys.available && hotkeys.shortcut
+  win.once('ready-to-show', () => {
+    if (!background) win.show()
+  })
+  app.on('before-quit', () => {
+    quitting = true
+  })
+
+  async function sendToT3(target: T3Target, text: string, signal?: AbortSignal) {
+    const profile = history
+    const receipt = await client.send(target, text, signal)
+    if (receipt.status !== 'answered') await profile.remember(target, receipt)
+    return receipt
+  }
+
+  if (mac) {
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]),
+    )
+  } else Menu.setApplicationMenu(null)
+
+  let initialized = library.init()
+  void initialized.catch((error) => {
+    controls.reveal(false)
+    dialog.showErrorBox(
+      'Unable to open the recording folder',
+      messageOf(error) + ' Choose a different folder in Settings → Advanced.',
+    )
+  })
+  protocol.handle(mediaScheme, async (request) => {
+    try {
+      const url = new URL(request.url)
+      if (url.hostname !== 'clip' || !['GET', 'HEAD'].includes(request.method))
+        return new Response(null, { status: 403 })
+      const { path } = await library.get(url.pathname.slice(1))
+      return await videoResponse(request, path)
+    } catch {
+      return new Response(null, { status: 404 })
+    }
+  })
+
+  const studioInfo = (): StudioInfo => ({
+    version: app.getVersion(),
+    platform: process.platform,
+    directory,
+    shortcut: hotkeys.shortcut,
+    tray: hotkeys.available,
+    keepRunning: hotkeys.keepRunning,
+    systemAudio: supportSystemAudio,
+    appAudio: Boolean(audioPath),
+    usePortal,
+    liveAvailable: Boolean(ffmpegPath),
+    paths,
+    files,
+  })
+  handle('info', async () => studioInfo())
+  handle('shortcut', (key) => hotkeys.rebind(key))
+  handle('keepRunning', (keep) => hotkeys.setKeepRunning(keep))
+  handle('history', () => history.read())
+  handle('fit', async (height) => controls.fit(height))
+  handle('window', async (action) => {
+    if (action === 'dismiss' && !active && hotkeys.keepRunning && hotkeys.shortcut) {
+      win.hide()
+      return controls.run('restore', false)
+    }
+    return controls.run(action, Boolean(active))
+  })
+  handle('networks', async () => networks())
+  handle('cancelImport', async () => importer.cancel())
+  handle('importVideo', async (address) => {
+    if (active || delivery || importer.busy || configuring)
+      throw new Error('Finish the current operation first.')
+    await initialized
+    try {
+      return await importer.start(address)
+    } finally {
+      if (closing) win.close()
+    }
+  })
+  handle('sources', (kind) => picker.list(kind))
+  handle('audioPrograms', () => audio.programs())
+  handle('startAudio', (id, keys) => audio.start(id, keys))
+  handle('readAudio', (id) => audio.read(id))
+  handle('stopAudio', async (id) => audio.stop(id))
+  handle('selectSource', (source, audio) => picker.select(source, audio))
+  handle('armLive', async (config) => {
+    if (active) throw new Error('Finish this recording before changing its delivery mode.')
+    armed = undefined
+    if (!config) return
+    if (!ffmpegPath || ![30, 60, 120].includes(config.seconds))
+      throw new Error('Live delivery is unavailable.')
+    armed = { target: targetOf(config.target), note: cleanNote(config.note), seconds: config.seconds }
+  })
+  handle('stopLive', async () => {
+    armed = undefined
+    relay?.stop()
+  })
+
+  function ended() {
+    active = undefined
+    hotkeys.recording(false)
+    finalizing = false
+    relay = undefined
+    if (blocker !== undefined && powerSaveBlocker.isStarted(blocker)) powerSaveBlocker.stop(blocker)
+    blocker = undefined
+    if (closing) win.close()
+    else controls.reveal(false)
+  }
+
+  handle('begin', async (meta) => {
+    await initialized
+    if (active || delivery || importer.busy || configuring)
+      throw new Error('Finish the current operation before starting another recording.')
+    const config = armed
+    armed = undefined
+    const id = await library.begin(meta)
+    active = id
+    hotkeys.recording(true)
+    blocker = powerSaveBlocker.start('prevent-app-suspension')
+    if (config && ffmpegPath) {
+      relay = new LiveRelay({
+        directory,
+        id,
+        ffmpegPath,
+        config,
+        audio: meta.microphone || meta.systemAudio,
+        send: sendToT3,
+        report: (state) => {
+          if (active === id) report(state)
+        },
+      })
+      await relay.start()
+    }
+    return id
+  })
+  handle('append', async (id, sequence, bytes) => {
+    if (active !== id) throw new Error('No matching recording.')
+    await library.append(id, sequence, bytes)
+    relay?.write(bytes)
+  })
+  handle('finish', async (id, duration) => {
+    if (active !== id || finalizing) throw new Error('No matching recording.')
+    finalizing = true
+    try {
+      const [clip] = await Promise.all([library.finish(id, duration), relay?.finish()])
+      return clip
+    } catch (error) {
+      relay?.stop()
+      await library.abort(id).catch(() => undefined)
+      throw error
+    } finally {
+      ended()
+    }
+  })
+  handle('abort', async (id) => {
+    if (active !== id || finalizing) return
+    finalizing = true
+    relay?.stop()
+    try {
+      await library.abort(id)
+    } finally {
+      ended()
+    }
+  })
+  handle('list', () => library.list())
+  handle('rename', (id, title) => library.rename(id, title))
+  handle('remove', async (id) => {
+    if (delivery || active === id) throw new Error('This recording is in use.')
+    await library.get(id)
+    await removeLiveParts(directory, id)
+    await library.remove(id)
+  })
+  handle('reveal', async (id) => {
+    if (id !== undefined) shell.showItemInFolder((await library.get(id)).path)
+    else {
+      await initialized
+      const error = await shell.openPath(directory)
+      if (error) throw new Error(error)
+    }
+  })
+  handle('projects', () => client.projects())
+  handle('openThread', async (link) => {
+    const url = desktopThreadLink(link)
+    if (!url) throw new Error('This T3 thread link is invalid.')
+    await shell.openExternal(url)
+  })
+  handle('threads', (projectId) => client.threads(projectId))
+  function assertIdle() {
+    if (active || delivery || importer.busy || configuring)
+      throw new Error('Finish the current operation first.')
+  }
+  handle('chooseSetting', async (key) => {
+    assertIdle()
+    return chooseSetting(win, key, { ...files, ...paths })
+  })
+  handle('previewCli', (target) => client.preview(targetOf(target)))
+  handle('testCli', async (draft) => {
+    assertIdle()
+    return new T3Client(checkedPaths(draft)).check()
+  })
+  handle('saveCli', async (draft) => {
+    assertIdle()
+    configuring = true
+    try {
+      paths = await savePaths(draft)
+      client = new T3Client(paths)
+      history = new SendHistory(app.getPath('userData'), paths)
+      armed = undefined
+      return paths
+    } finally {
+      configuring = false
+    }
+  })
+  handle('saveFiles', async (draft) => {
+    assertIdle()
+    configuring = true
+    try {
+      const updated = await validateFiles(draft)
+      const next = media(updated)
+      await next.library.init()
+      await saveFiles(updated)
+      audio.stop()
+      files = updated
+      ;({ directory, ffmpegPath, audioPath, audio, library } = next)
+      initialized = library.init()
+      importer = new Importer(win, library, ffmpegPath)
+      armed = undefined
+      return studioInfo()
+    } finally {
+      configuring = false
+    }
+  })
+
+  async function deliver(id: string, note: string, target?: T3Target) {
+    if (delivery || active || importer.busy || configuring)
+      throw new Error('Finish the current operation first.')
+    delivery = true
+    try {
+      const clip = await library.get(id)
+      const parts = await library.deliveryParts(id)
+      const prompt = recordingPrompt(clip, parts, note)
+      if (target) return await sendToT3(target, prompt)
+      await clipboard.writeText(prompt)
+      return parts.length
+    } finally {
+      delivery = false
+    }
+  }
+  handle('copy', async (id, note) => {
+    const count = await deliver(id, note)
+    if (typeof count !== 'number') throw new Error('Could not copy the prompt.')
+    return count
+  })
+  handle('send', async (id, target, note) => {
+    const receipt = await deliver(id, note, targetOf(target))
+    if (typeof receipt === 'number') throw new Error('Delivery was not confirmed.')
+    return receipt
+  })
+
+  win.on('close', (event) => {
+    if (importer.busy) {
+      event.preventDefault()
+      closing = true
+      importer.cancel()
+      return
+    }
+    // Let an in-flight CLI invocation finish and surface its receipt or failure.
+    if (delivery && !win.webContents.isCrashed()) {
+      event.preventDefault()
+      return
+    }
+    if (win.webContents.isCrashed()) return
+    if (!active) {
+      if (!quitting && hotkeys.keepRunning) {
+        event.preventDefault()
+        closing = false
+        win.hide()
+        command('hide')
+      }
+      return
+    }
+    event.preventDefault()
+    if (closing) return
+    closing = true
+    if (!finalizing) command('stop')
+  })
+  win.webContents.on('render-process-gone', () => {
+    audio.stop()
+    importer.cancel()
+    relay?.stop()
+    const saved = active && !finalizing ? library.abort(active) : Promise.resolve()
+    void saved.catch(() => undefined).finally(() => app.exit(1))
+  })
+  app.on('second-instance', () => controls.reveal(false))
+  app.on('activate', () => controls.reveal(false))
+  await win.loadFile(entry)
+}
+
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.on('window-all-closed', () => app.quit())
+  void app
+    .whenReady()
+    .then(start)
+    .catch((error) => {
+      dialog.showErrorBox('Framecue could not start', messageOf(error))
+      app.quit()
+    })
+}

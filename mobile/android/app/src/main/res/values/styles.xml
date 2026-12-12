@@ -1,0 +1,16 @@
+<resources>
+    <string name="app_name">Framecue</string>
+    <string name="microphone">Microphone</string>
+    <string name="open_clip">Open video player</string>
+    <style name="Framecue" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0C0F15</item>
+        <item name="android:colorAccent">#8CB4FF</item>
+        <item name="android:colorControlActivated">#8CB4FF</item>
+        <item name="android:colorControlHighlight">#334F82FA</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+</resources>

@@ -1,0 +1,106 @@
+# Framecue
+
+Framecue is a desktop screen and voice recorder for T3 Code. Leave it running while you work. Press **Ctrl + Shift + F8** once to record and again to choose a destination. Framecue saves the video before it asks where to send it.
+
+[Download Framecue 0.1.0](https://github.com/DapperMickie/framecue/releases/tag/v0.1.0) · [T3 CLI setup](docs/t3.md) · [Build from source](#build-and-test)
+
+![Framecue Studio with source, resolution, microphone and delivery controls](docs/screenshots/studio.png)
+
+## Start on your computer
+
+| Platform | Launch |
+| --- | --- |
+| Windows x64 | Extract the **entire** [Windows ZIP](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Framecue-0.1.0-win-x64.zip) and run `Framecue.exe`. This preview is unsigned. |
+| macOS 13+ | Download the [Apple Silicon](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Framecue-0.1.0-mac-arm64.zip) or [Intel](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Framecue-0.1.0-mac-x64.zip) ZIP. These builds are ad-hoc signed, unnotarized and untested on a Mac. See [Mac setup](docs/macos.md). |
+| Linux x64 | Make the [AppImage](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Framecue-0.1.0-linux-x86_64.AppImage) executable and launch it. If FUSE is unavailable, use `--appimage-extract-and-run`. |
+| Android 10+ | Use the [companion test APK](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Framecue-0.1.0-android-debug.apk) or the built-in screen recorder. [Transfer the resulting MP4](mobile/android/README.md) to the desktop for T3. |
+| iPhone and iPad | Use Screen Recording in Control Center, then choose the video in Photos through [phone transfer](docs/phone.md). |
+
+The desktop apps are local test builds. This repository contains the complete source and build instructions. No developer signing credentials are included.
+
+## Try it without recording your screen
+
+Download the [sample walkthrough](https://github.com/DapperMickie/framecue/releases/download/v0.1.0/Example-walkthrough.webm), open **Import → This computer** and choose the file. In this 13-second demo, a narrator asks what happens after a single click on a shopping bag’s plus button. Choose a test project, review the clip and send it, or copy the generated prompt into a local agent. A model that follows the screen and voice should catch the quantity jumping from 2 to 4 around 6.4 seconds. At $48 each, a single increment should have produced 3 items and $144. [Recreate the example](scripts/sample/README.md) with synthetic data.
+
+## Record from your keyboard
+
+1. **Open Framecue once.** The default input is the main display with the system microphone. Change the display or choose a window in **Video source**. Use **Preview source** to check the picture and audio meters. The landscape appears only on standby. Use **Expand preview** for a larger view, then **Esc** to bring back the settings. Grant the OS permissions when prompted. On Wayland, the system picker may ask you to choose the source for each capture.
+2. **Work in your project.** With Framecue running, press **Ctrl + Shift + F8**. The recording indicator changes. Windows also shows a small floating timer by default. You can mute narration or pause during a take. The hotkey works with the studio minimized or hidden in the tray.
+3. **Press the same keys to stop.** The send window appears. Choose **Last thread** to continue the last conversation you successfully sent a recording to from this T3 profile. Use **Existing thread** for a different conversation. **New thread** lets you select the project, model, effort and model-specific options such as Fast mode. The first send defaults to GPT-6.3 Astra with medium effort and standard speed.
+4. **Send or keep the file.** Add a question if you like. Click **Send to T3 Code** or press **Ctrl + Enter** in the send window (**Cmd + Enter** also works on Mac). **Review** opens full playback. **Esc** dismisses the window and keeps the recording. **Copy prompt** lets you paste into a local agent without using the T3 launcher.
+
+| Continue a conversation | Start a new one |
+| --- | --- |
+| ![Quick send to the last thread](docs/screenshots/quick-last.png) | ![Quick send with project, model, effort and fast mode](docs/screenshots/quick-new.png) |
+
+**Start recording** and **Stop recording** in the full studio open the larger review view. Use the timeline, playback speed, volume or full screen to check the moment you want to share. The **Recordings** tab lets you search, replay, rename, reveal or delete local videos.
+
+In **Settings** you can change the shortcut, toggle mini controls and choose whether closing the window keeps the app running in the tray or menu bar. Use **Quit Framecue** there to release the shortcut. Close-to-tray defaults on for Windows and macOS when a tray is available. If you prefer launching directly into the tray, pass `--background` to a packaged executable. Framecue never starts recording on launch.
+
+## Set the recording mix
+
+Choose **Audio mixer → Advanced**. Turn on the microphone for narration. For desktop sound, choose **All desktop audio** and enable system audio, or choose **Selected apps** and add the programs you want. If one is missing, play sound in it and refresh. Use **Preview source** to check the meters. Adjust each channel from 0% to 200% and click a percentage to restore 100%. The speaker buttons mute individual apps. These changes affect the recording and leave your listening volume alone.
+
+Choose the inputs before starting a take. To change the balance mid-recording, expand the mini controls, open **Advanced** and adjust levels or mutes. The mix is saved for next time. Apps that close or replace their audio stream can drop out of a take. Framecue warns you if a source exits. It never switches to all desktop sound on its own.
+
+![Advanced audio mixing three apps with separate volume controls](docs/screenshots/mixer.png)
+
+App capture uses Windows process loopback on Windows build 20348 or later, PulseAudio or PipeWire-Pulse on Linux, and ScreenCaptureKit on macOS 13+. The Mac helper has been cross-built and needs verification on a Mac. See [audio setup and limitations](docs/capture.md).
+
+## Use your own commands
+
+**Settings → T3 CLI** accepts a command name on PATH or the full path of a trusted launcher. You can edit the arguments for listing, starting and messaging threads, change the T3 profile, and supply a project-list command for a wrapper. **Test CLI** runs the lookup commands. **Save changes** makes them active. In the send window, **View command** shows the launcher and arguments for your current selection before sending.
+
+![T3 CLI settings with editable command templates and command preview](docs/screenshots/cli-settings.png)
+
+**Settings → Advanced** changes the recording folder, recording name prefix, FFmpeg or the app audio helper. Previous recordings stay in their original folder. Select that folder again to see them in the library.
+
+## What T3 receives
+
+For direct sending, open T3 Code on the same computer, sign in to a provider, and open the project. Framecue uses the host CLI. It sends a prompt containing the **local video path** and your instructions. The prompt asks the agent to inspect the frames, listen to the audio when present, and match the narration to the screen. The AI needs access to those files and video analysis tools. A successful send confirms the T3 message. Look in the thread for the agent’s analysis.
+
+- The project and thread pickers use local metadata. An existing thread keeps its own model settings. Threads waiting for an answer are blocked to avoid answering a pending question with a video.
+- The model presets reflect the T3 catalog checked during development. The CLI has no live model-list command. Availability depends on your installation and plan. Choose **Project default** to inherit configuration or **Custom provider and model** to enter IDs. The last confirmed new-thread settings are remembered per T3 profile.
+- The clipboard fallback works without T3. An agent on another machine will need the actual file. Use **Show in folder** to attach it manually.
+- Keep recordings in place while the AI works. The model or its tools may upload files for analysis. Check the screen and audio for private information before sending.
+
+See [T3 setup and troubleshooting](docs/t3.md) for launcher paths, account requirements and the CLI contract.
+
+## Live clips
+
+Select **Set up live clips** in Studio, choose a thread and a 30-second, 1-minute or 2-minute interval, then enable it for the next take. The first finished clip starts or continues that conversation. Following clips go to the same thread while recording. **Stop** finalizes the last clip and keeps a complete local recording. **Stop live sharing** leaves local recording running.
+
+Each clip is a separate T3 turn and can consume provider usage. Keyframes, encoding and the agent queue affect latency. There is no continuous low-latency connection to the model. The regular record-and-review flow sends nothing until you choose **Send**.
+
+## Inputs and files
+
+- Capture one display or a window at up to native resolution, with 15, 24, 30 or 60 fps requested. Hardware, source activity and platform support determine actual output.
+- Microphone and available desktop sound are mixed into a single track. System audio can include **every** app. It is off by default. Linux users can select an available monitor input in the microphone menu. macOS may require separate screen, system audio and microphone permissions. See [capture details](docs/capture.md).
+- Files live under **Videos/Framecue**, or **Movies/Framecue** on most Macs. Large videos are automatically split for handoff at about 500 MB per file while keeping the original. See [storage and recovery](docs/library.md).
+- **Import** opens local MP4, MOV or WebM files up to 2 GB. **Import → Phone** opens a one-use QR transfer on a selected private network. Both lead to review before any T3 message. See [phone transfer](docs/phone.md) and [video conversion](docs/import-video.md).
+
+## Build and test
+
+Use Node.js 24 and npm on the target operating system. Start in the repository root.
+
+```sh
+npm ci
+npm run build:audio
+npm start
+```
+
+| Command | What it does |
+| --- | --- |
+| `npm run build:audio` | Compile the native per-app capture helper for the host |
+| `npm run typecheck` | TypeScript checks for the app and tests |
+| `npm test` | Unit and integration tests using synthetic media, temporary directories and a fake T3 host |
+| `npm run test:e2e` | Build and exercise Electron with an isolated user profile, animated test window and generated audio |
+| `npm run check` | All three checks above |
+| `npm run pack` | Build an unpacked app for the current host |
+| `npm run dist` | Build a Windows ZIP, macOS DMG or Linux AppImage for the current host |
+
+For per-app audio and packaging, see the build requirements for [Windows](native/audio/windows/README.md), [Linux](native/audio/linux/README.md) or [Mac](native/audio/macos/README.md). Without native build tools, skip `npm run build:audio` to run the studio with its ordinary audio inputs.
+
+The desktop tests need a graphical session, or Xvfb on Linux. No browser server, API key, real microphone, or live T3 conversation is required. Set `FRAMECUE_NATIVE=1` on Windows to exercise native capture of only the test pattern. Set `FRAMECUE_EXECUTABLE` to the packaged executable to test a built desktop app. `FRAMECUE_SCREENSHOTS=1` saves test screenshots in `artifacts/`. For a separate two-program test, build the test sources as described in the platform notes, set `FRAMECUE_NATIVE_AUDIO=1` and run `npx playwright test tests/native-mix.e2e.ts` on Windows or Linux. The Windows test plays very quiet test tones on your default device. Linux uses a private virtual sink. The [Android app](mobile/android/README.md) has its own Gradle build.
+
+FFmpeg is a separate executable bundled for the target platform. Install dependencies fresh on each architecture. Its build-specific license and source information are included in the packaged `resources/media` folder. For Mac cross-builds see [the verified build procedure](docs/macos.md).

@@ -1,0 +1,894 @@
+import {
+  _electron as electron,
+  expect,
+  test as base,
+  type ElectronApplication,
+  type Page,
+} from '@playwright/test'
+import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { join, resolve } from 'node:path'
+import { mockT3 } from './fixtures/cli'
+import { nativeTestWindow, syntheticWindow } from './fixtures/desktop'
+import { receivePhone } from '../src/main/phone'
+
+type Studio = {
+  app: ElectronApplication
+  page: Page
+  dir: string
+  t3: Awaited<ReturnType<typeof mockT3>>
+}
+
+const test = base.extend<{ studio: Studio }>({
+  studio: async ({}, use, info) => {
+    const dir = info.outputPath('isolated studio')
+    const userData = join(dir, 'profile')
+    await mkdir(userData, { recursive: true })
+    const t3 = await mockT3(dir)
+    const env = {
+      ...process.env,
+      ...t3.env,
+      FRAMECUE_RECORDINGS: join(dir, 'Local videos'),
+    } as Record<string, string>
+    delete env.ELECTRON_RUN_AS_NODE
+    const packaged = process.env.FRAMECUE_EXECUTABLE
+    const app = await electron.launch({
+      args: [`--user-data-dir=${userData}`, ...(packaged ? [] : ['.'])],
+      executablePath: packaged || undefined,
+      env,
+      timeout: 60_000,
+    })
+    const errors: string[] = []
+    try {
+      const page = await app.firstWindow()
+      page.setDefaultTimeout(10_000)
+      page.on('pageerror', (e) => {
+        errors.push(e.message)
+        console.error('Renderer failed', e)
+      })
+      page.on('console', (m) => {
+        if (m.type() === 'error') console.error('Renderer', m.text().slice(0, 200))
+      })
+      await page.waitForLoadState()
+      await expect(page.getByRole('button', { name: 'Start recording' })).toBeVisible()
+      // Isolated profile, no real T3 traffic or operating system clipboard writes.
+      const profile = await app.evaluate(({ app, clipboard }) => {
+        let copy = ''
+        clipboard.writeText = async (text) => {
+          copy = text
+        }
+        clipboard.readText = async () => copy
+        return app.getPath('userData')
+      })
+      expect(resolve(profile)).toBe(resolve(userData))
+      await page.evaluate(() => document.fonts.ready)
+      if (process.env.FRAMECUE_NATIVE && process.platform === 'win32') await nativeTestWindow(app)
+      else await syntheticWindow(app)
+      await use({ app, page, t3, dir })
+      expect(errors).toEqual([])
+    } finally {
+      if (info.status !== 'passed') {
+        const first = app.windows()[0]
+        if (first) {
+          await first
+            .screenshot({ path: info.outputPath('failure.png'), timeout: 3000 })
+            .catch(() => undefined)
+          console.error(
+            await first
+              .getByRole('alert')
+              .allTextContents()
+              .catch(() => []),
+          )
+        }
+      }
+      await app.close().catch(() => undefined)
+    }
+  },
+})
+
+async function capture(page: Page, name: string) {
+  if (!process.env.FRAMECUE_SCREENSHOTS) return
+  await page.screenshot({
+    path: resolve('artifacts', name + '.png'),
+    animations: 'disabled',
+    timeout: 45_000,
+  })
+}
+
+function button(page: Page, name: string) {
+  return page.getByRole('button', { name, exact: true })
+}
+
+async function setup(page: Page) {
+  await button(page, 'Choose screen or window').click()
+  await button(page, 'Windows').click()
+  await button(page, 'Framecue Test Pattern').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.evaluate(() => navigator.mediaDevices.dispatchEvent(new Event('devicechange')))
+  await page.getByLabel('Resolution').selectOption('720')
+  await page.getByLabel('Microphone device').selectOption('test-mic')
+}
+
+async function setMini(page: Page, enabled: boolean) {
+  await button(page, 'Settings').click()
+  const toggle = page.getByRole('switch', { name: 'Mini controls when recording' })
+  if ((await toggle.isChecked()) !== enabled) await toggle.click()
+  await button(page, 'Close dialog').click()
+}
+
+async function record(page: Page) {
+  await button(page, 'Start recording').click()
+  await expect(button(page, 'Stop recording')).toBeVisible()
+}
+
+test('two buttons produce a seekable walkthrough, copy and send to both thread types', async ({
+  studio,
+}) => {
+  const { app, page, t3 } = studio
+  await capture(page, 'studio')
+  await setMini(page, true)
+  await setup(page)
+  await record(page)
+  await expect(button(page, 'Expand studio')).toBeVisible()
+  await capture(page, 'mini')
+  await button(page, 'Pause recording').click()
+  await button(page, 'Resume recording').click()
+  await button(page, 'Toggle microphone').click()
+  await button(page, 'Toggle microphone').click()
+  await expect(page.locator('.timer')).not.toHaveText('00:00:00')
+  await button(page, 'Stop recording').click()
+  await expect(page.getByText('Saved on this computer')).toBeVisible()
+  const [clip] = await page.evaluate(() => window.studio.list())
+  expect(clip.microphone).toBe(true)
+  expect(clip.systemAudio).toBe(false)
+  expect(clip.durationMs).toBeGreaterThan(500)
+  expect(clip.sourceName).toBe('Framecue Test Pattern')
+  expect(clip.warning).toBeUndefined()
+  expect((await stat(clip.path)).size).toBeGreaterThan(1000)
+  const video = page.locator('.player video')
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1)
+  await video.evaluate((v: HTMLVideoElement) => {
+    if (!Number.isFinite(v.duration)) throw new Error('Review file is not seekable.')
+    v.currentTime = v.duration / 2
+  })
+  await expect
+    .poll(() => video.evaluate((v: HTMLVideoElement) => !v.seeking && v.currentTime > 0))
+    .toEqual(true)
+  // Sample the known test bars. A valid container with blank frames is not a successful capture.
+  const ffmpeg = resolve(
+    'node_modules/ffmpeg-static',
+    process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
+  )
+  const frame = execFileSync(
+    ffmpeg,
+    [
+      '-v',
+      'error',
+      '-ss',
+      '0.4',
+      '-i',
+      clip.path,
+      '-frames:v',
+      '1',
+      '-vf',
+      'scale=80:45',
+      '-pix_fmt',
+      'rgb24',
+      '-f',
+      'rawvideo',
+      '-',
+    ],
+    { windowsHide: true },
+  )
+  const pixels = [10, 30, 50, 70].map((x) => {
+    const offset = (80 * 12 + x) * 3
+    return frame.subarray(offset, offset + 3)
+  })
+  expect(pixels[0][0]).toBeGreaterThan(170)
+  expect(pixels[0][2]).toBeLessThan(160)
+  expect(pixels[2][1]).toBeGreaterThan(pixels[2][0] + 45)
+  expect(pixels[3][2]).toBeGreaterThan(pixels[3][0] + 30)
+  if (process.env.FRAMECUE_SCREENSHOTS)
+    await copyFile(clip.path, resolve('artifacts/synthetic-walkthrough.webm'))
+  await capture(page, 'review')
+  await button(page, 'Mute playback').click()
+  await expect(button(page, 'Unmute playback')).toBeVisible()
+  await page.getByLabel('Playback speed').selectOption('1.5')
+  expect(await video.evaluate((v: HTMLVideoElement) => [v.muted, v.playbackRate])).toEqual([true, 1.5])
+  await page.getByLabel('Playback position').press('Home')
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime)).toBe(0)
+  const note = 'Please compare “before & after” with my narration.\nFocus on the header.'
+  await page.getByLabel('Instructions').fill(note)
+  await button(page, 'Copy prompt').click()
+  await expect(page.getByText(/Prompt copied/)).toBeVisible()
+  const prompt = await app.evaluate(({ clipboard }) => clipboard.readText())
+  expect(prompt).toContain(clip.path)
+  expect(prompt).toContain('Listen to the audio')
+  expect(prompt).toContain(note)
+  expect(await t3.messages()).toEqual([])
+  await expect(page.getByLabel('Project', { exact: true })).toHaveValue('p-main')
+  await button(page, 'Send to T3 Code').click()
+  await expect(page.getByText('Sent to T3 Code')).toBeVisible()
+  await expect(button(page, 'Open in T3 Code')).toBeVisible()
+  const [message] = await t3.messages()
+  expect(message.message).toBe(prompt)
+  expect(message.args.slice(0, 4)).toEqual(['thread', 'start', 'p-main', '-'])
+  expect(message.args).toContain('gpt-6.3-astra')
+  await button(page, 'Share full recording again').click()
+  await expect(button(page, 'Last thread')).toBeVisible()
+  await button(page, 'Existing thread').click()
+  await page.locator('#thread').selectOption('t-main')
+  await button(page, 'Send to T3 Code').click()
+  await expect(page.getByText('Sent to T3 Code')).toBeVisible()
+  const messages = await t3.messages()
+  expect(messages).toHaveLength(2)
+  expect(messages[1].args.slice(0, 4)).toEqual(['thread', 'send', 't-main', '-'])
+  await button(page, 'Rename recording').click()
+  await page.getByLabel('Recording title').fill('Reproduction steps')
+  await button(page, 'Save title').click()
+  await expect(page.getByRole('heading', { name: 'Reproduction steps' })).toBeVisible()
+  await button(page, 'Back to recordings').click()
+  await expect(page.getByRole('button', { name: /Reproduction steps/ })).toBeVisible()
+  await capture(page, 'library')
+  await page.getByRole('button', { name: /Reproduction steps/ }).click()
+  await button(page, 'Delete recording').click()
+  await button(page, 'Delete permanently').click()
+  await expect(page.getByText('No recordings yet')).toBeVisible()
+  expect(await stat(clip.path).catch(() => null)).toBeNull()
+})
+
+test('preview, input levels, mute, pause, window controls and one-shot live opt-in', async ({
+  studio,
+}) => {
+  const { page, app, t3 } = studio
+  await setMini(page, false)
+  await setup(page)
+  const loopback = page.getByRole('switch', { name: 'System audio' })
+  if (await loopback.isEnabled()) await loopback.click()
+  await button(page, 'Preview source').click()
+  await expect(button(page, 'Close preview')).toBeVisible()
+  await expect
+    .poll(() =>
+      page
+        .locator('.mixer')
+        .evaluate((el) => Number((el as HTMLElement).style.getPropertyValue('--mic'))),
+    )
+    .toBeGreaterThan(0.1)
+  await capture(page, 'preview')
+  await button(page, 'Set up live clips').click()
+  await page.getByLabel('Send a clip about every').selectOption('30')
+  await capture(page, 'live-setup')
+  await button(page, 'Enable for next recording').click()
+  expect(await t3.messages()).toHaveLength(0)
+  await record(page)
+  await page.getByRole('switch', { name: 'Microphone' }).click()
+  await expect(page.getByRole('switch', { name: 'Microphone' })).not.toBeChecked()
+  await button(page, 'Pause recording').click()
+  await capture(page, 'paused')
+  await button(page, 'Resume recording').first().click()
+  await app.evaluate(({ BrowserWindow }) => {
+    const appWindow = BrowserWindow.getAllWindows().find((w) =>
+      w.webContents.getURL().startsWith('file:'),
+    )!
+    appWindow.minimize()
+  })
+  await expect.poll(() => page.locator('.timer').textContent()).not.toBe('00:00:00')
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().startsWith('file:'))!
+    win.webContents.send('studio-command', 'toggle')
+  })
+  await expect(page.getByText('Live clips delivered')).toBeVisible({ timeout: 30000 })
+  const messages = await t3.messages()
+  expect(messages).toHaveLength(1)
+  expect(messages[0].message).toContain('Final clip 1')
+  // Stopping from the global command opens the compact send window.
+  if (await button(page, 'Review').isVisible()) await button(page, 'Review').click()
+  await button(page, 'Studio').click()
+  await expect(button(page, 'Set up live clips')).toBeVisible()
+  await record(page)
+  await expect(page.locator('.timer')).not.toHaveText('00:00:00')
+  await button(page, 'Stop recording').click()
+  await expect(page.getByText('Saved on this computer')).toBeVisible()
+  expect(await t3.messages()).toHaveLength(1)
+})
+
+test('small workspace, unavailable T3, clipboard fallback and failed media access', async ({
+  studio,
+}) => {
+  const { page, app, t3 } = studio
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((w) => w.webContents.getURL().startsWith('file:'))!
+      .setSize(900, 600),
+  )
+  await capture(page, 'small')
+  await expect(button(page, 'Start recording')).toBeInViewport()
+  await expect(button(page, 'Set up live clips')).toBeInViewport()
+  await button(page, 'Expand preview').click()
+  await expect(button(page, 'Set up live clips')).toBeHidden()
+  await expect(button(page, 'Start recording')).toBeInViewport()
+  await page.keyboard.press('Escape')
+  await expect(button(page, 'Set up live clips')).toBeInViewport()
+  await button(page, 'Recording shortcut settings').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await button(page, 'Close dialog').click()
+  await setMini(page, false)
+  await setup(page)
+  await page.evaluate(() => {
+    const get = navigator.mediaDevices.getUserMedia
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+      value: async () => {
+        Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: get })
+        throw new DOMException('Denied', 'NotAllowedError')
+      },
+    })
+  })
+  await button(page, 'Start recording').click()
+  await expect(page.getByRole('alert')).toContainText('Allow microphone access')
+  await page.getByRole('switch', { name: 'Microphone' }).click()
+  await app.evaluate(() => {
+    process.env.T3CODE_HOME = process.env.T3CODE_HOME + '-missing'
+  })
+  await record(page)
+  await expect(page.locator('.timer')).not.toHaveText('00:00:00')
+  await button(page, 'Stop recording').click()
+  await expect(page.getByText('Saved on this computer')).toBeVisible()
+  await expect(button(page, 'Send to T3 Code')).toBeDisabled()
+  await button(page, 'Copy prompt').click()
+  await expect(page.getByText('Prompt copied')).toBeVisible()
+  expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toContain('no audio input')
+  expect(await t3.messages()).toHaveLength(0)
+})
+
+test('phone browser transfers a portrait video to local import and review before any T3 message', async ({
+  studio,
+}) => {
+  const { app, page, dir, t3 } = studio
+  const video = join(dir, 'Portrait test.mp4')
+  const ffmpeg = resolve(
+    'node_modules/ffmpeg-static',
+    process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
+  )
+  execFileSync(
+    ffmpeg,
+    [
+      '-v',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'testsrc2=size=360x640:rate=15',
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=440',
+      '-t',
+      '2',
+      '-c:v',
+      'libx264',
+      '-c:a',
+      'aac',
+      video,
+    ],
+    { windowsHide: true },
+  )
+  const r = await receivePhone({
+    address: '127.0.0.1',
+    tmp: dir,
+    progress: () => {},
+    page: await readFile('dist/main/phone.html', 'utf8'),
+    script: await readFile('dist/main/phone.js', 'utf8'),
+  })
+  try {
+    // The test-pattern window can surface late, after Electron has loaded it.
+    // Identify the phone by its own server, independent of event ordering.
+    const origin = new URL(r.url).origin
+    const phonePage = () => app.windows().find((w) => w.url().startsWith(origin + '/'))
+    await app.evaluate(
+      async ({ BrowserWindow }, { url, screenshot }) => {
+        const phone = new BrowserWindow({
+          width: 390,
+          height: 844,
+          frame: false,
+          show: false,
+          skipTaskbar: true,
+          useContentSize: true,
+          webPreferences: {
+            backgroundThrottling: false,
+            partition: 'test-phone',
+            sandbox: true,
+            contextIsolation: true,
+            nodeIntegration: false,
+          },
+        })
+        await phone.loadURL(url)
+        // On Windows a never-shown window may never present to the compositor
+        // when another native capture surface exists. Give only the optional
+        // screenshot pass its own visible surface without taking keyboard focus.
+        if (screenshot && process.platform === 'win32') phone.showInactive()
+      },
+      { url: r.url, screenshot: Boolean(process.env.FRAMECUE_SCREENSHOTS) },
+    )
+    await expect.poll(() => !!phonePage()).toBe(true)
+    const phone = phonePage()!
+    await expect(phone.getByText('Send to desktop')).toBeDisabled()
+    expect(await phone.evaluate(() => location.hash)).toEqual('')
+    await phone.getByLabel('Choose a recording').setInputFiles(video)
+    await capture(phone, 'phone')
+    await phone.getByText('Send to desktop').click()
+    await expect(phone.getByRole('heading')).toHaveText('Video transferred')
+    const path = await r.received
+    expect((await readFile(video)).equals(await readFile(path))).toBe(true)
+    await phone.close()
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+    }, path)
+    await button(page, 'Import video').click()
+    await expect(button(page, 'Phone')).toBeVisible()
+    await capture(page, 'import')
+    await button(page, 'Choose video').click()
+    await expect(page.getByText('Saved on this computer')).toBeVisible({ timeout: 30000 })
+    await expect
+      .poll(() => page.locator('.player video').evaluate((v: HTMLVideoElement) => v.videoHeight))
+      .toBe(640)
+    const [clip] = await page.evaluate(() => window.studio.list())
+    expect(clip.width).toBe(360)
+    expect(clip.microphone).toBe(true)
+    expect(clip.sourceName).toBe('Imported video')
+    expect(await t3.messages()).toHaveLength(0)
+    await capture(page, 'portrait')
+    await button(page, 'Copy prompt').click()
+    await expect(page.getByText('Prompt copied')).toBeVisible()
+    expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toContain(clip.path)
+    expect(await t3.messages()).toHaveLength(0)
+  } finally {
+    await r.dispose()
+  }
+})
+
+test('live mode sends a playable clip before stop and continues in the same thread', async ({
+  studio,
+}) => {
+  const { page, t3 } = studio
+  await setMini(page, false)
+  await setup(page)
+  await button(page, 'Set up live clips').click()
+  await page.getByLabel('Send a clip about every').selectOption('30')
+  await page.getByLabel('Instructions').fill('Review the moving test pattern.')
+  await button(page, 'Enable for next recording').click()
+  await record(page)
+  await expect
+    .poll(async () => (await t3.messages()).length, {
+      timeout: 80_000,
+      intervals: [1000, 2000, 4000],
+    })
+    .toBeGreaterThan(0)
+  const [first] = await t3.messages()
+  expect(first.args.slice(0, 4)).toEqual(['thread', 'start', 'p-main', '-'])
+  expect(first.message).toMatch(/Live clip 1/)
+  expect(first.message).toContain('Review the moving test pattern.')
+  const clip = first.message.split('\n')[1]
+  const ffmpeg = resolve(
+    'node_modules/ffmpeg-static',
+    process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
+  )
+  execFileSync(
+    ffmpeg,
+    ['-v', 'error', '-i', clip, '-map', '0:v:0', '-map', '0:a:0', '-t', '1', '-f', 'null', '-'],
+    { windowsHide: true },
+  )
+  await button(page, 'Stop recording').click()
+  await expect(page.getByText('Live clips delivered')).toBeVisible({ timeout: 30000 })
+  const entries = await t3.messages()
+  expect(entries.length).toBeGreaterThanOrEqual(2)
+  expect(entries.at(-1)?.message).toContain('Final clip ' + entries.length)
+  for (const entry of entries.slice(1)) {
+    expect(entry.args.slice(0, 4)).toEqual(['thread', 'send', 't-new', '-'])
+  }
+})
+
+test('global shortcut works while hidden, pops up after stop, remembers last destination and model options', async ({
+  studio,
+}) => {
+  const { app, page, t3 } = studio
+  await setMini(page, true)
+  await setup(page)
+  const info = await page.evaluate(() => window.studio.info())
+  if (info.shortcut) {
+    expect(info.shortcut).toBe('Control+Shift+F8')
+    expect(
+      await app.evaluate(({ globalShortcut }, key) => globalShortcut.isRegistered(key), info.shortcut),
+    ).toBe(true)
+  }
+  const toggle = () =>
+    app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()
+        .find((w) => w.webContents.getURL().startsWith('file:'))!
+        .webContents.send('studio-command', 'toggle')
+    })
+  const take = async () => {
+    await toggle()
+    await expect(button(page, 'Stop recording')).toBeVisible()
+    await expect(page.locator('.timer')).not.toHaveText('00:00:00')
+    await toggle()
+    await expect(page.locator('.quick-head')).toBeVisible()
+    await expect(button(page, 'Send to T3 Code')).toBeVisible()
+    await expect
+      .poll(() =>
+        app.evaluate(({ BrowserWindow }) => {
+          const win = BrowserWindow.getAllWindows().find((w) =>
+            w.webContents.getURL().startsWith('file:'),
+          )!
+          return win.isVisible() && !win.isMinimized() && win.getSize()[0] < 650
+        }),
+      )
+      .toBe(true)
+  }
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()
+      .find((w) => w.webContents.getURL().startsWith('file:'))!
+      .hide(),
+  )
+  await take()
+  await expect(button(page, 'Last thread')).toHaveCount(0)
+  await expect(page.getByLabel('Model', { exact: true })).toHaveValue('gpt-6.3-astra')
+  await page.getByLabel('Effort').selectOption('persistent')
+  await page.getByRole('switch', { name: 'Fast mode' }).click()
+  await page.getByLabel('Instructions').fill('Compare the red and green bars.')
+  await capture(page, 'quick-new')
+  await expect(button(page, 'Send to T3 Code')).toBeInViewport()
+  await page.keyboard.press('Control+Enter')
+  await expect(page.getByText('Sent to T3 Code')).toBeVisible()
+  const [first] = await t3.messages()
+  expect(first.args).toContain('reasoningEffort=persistent')
+  expect(first.args).toContain('serviceTier=priority')
+  expect(first.args.slice(0, 4)).toEqual(['thread', 'start', 'p-main', '-'])
+  await button(page, 'Done').click()
+  await expect(page.locator('.quick-head')).toHaveCount(0)
+  await take()
+  await expect(button(page, 'Last thread')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.last-target')).toContainText('Studio sandbox')
+  await expect(page.getByLabel('Instructions')).toHaveValue('')
+  await capture(page, 'quick-last')
+  await button(page, 'New thread').click()
+  await expect(page.getByLabel('Effort')).toHaveValue('persistent')
+  await expect(page.getByRole('switch', { name: 'Fast mode' })).toBeChecked()
+  await page.getByLabel('Model', { exact: true }).selectOption('claude-opus-5-5')
+  await expect(page.getByRole('switch', { name: 'Ultracode' })).toBeVisible()
+  await expect(page.getByRole('switch', { name: 'Fast mode' })).not.toBeChecked()
+  await button(page, 'Last thread').click()
+  await button(page, 'Send to T3 Code').click()
+  await expect(page.getByText('Sent to T3 Code')).toBeVisible({ timeout: 45000 })
+  const messages = await t3.messages()
+  expect(messages).toHaveLength(2)
+  expect(messages[1].args).toEqual(['thread', 'send', 't-new', '-', '--json'])
+  await button(page, 'Review').click()
+  await expect(page.getByText('Saved on this computer')).toBeVisible()
+  await expect(page.getByText('Sent to T3 Code')).toBeVisible()
+  await button(page, 'Share full recording again').click()
+  await button(page, 'Rename recording').click()
+  await page.getByLabel('Recording title').fill('Never send while renaming')
+  await page.getByLabel('Recording title').press('Control+Enter')
+  await expect(button(page, 'Send to T3 Code')).toBeEnabled()
+  expect(await t3.messages()).toHaveLength(2)
+  await take()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.quick-head')).toHaveCount(0)
+  await expect.poll(() => page.evaluate(async () => (await window.studio.list()).length)).toBe(3)
+  expect(await t3.messages()).toHaveLength(2)
+})
+
+test('changing the shortcut, closing to the tray and running the registered callback', async ({
+  studio,
+}) => {
+  const { app, page, t3 } = studio
+  await setMini(page, false)
+  await setup(page)
+  await button(page, 'Preview source').click()
+  await expect(button(page, 'Close preview')).toBeVisible()
+  // Capture the callback when rebinding a shortcut in this isolated app only.
+  // Never synthesize keystrokes in another application on the user's desktop.
+  await app.evaluate(({ globalShortcut }) => {
+    globalShortcut.register = (_key, callback) => {
+      Object.assign(globalThis, { testKeyPress: callback })
+      return true
+    }
+  })
+  const key = () =>
+    app.evaluate(() => (globalThis as typeof globalThis & { testKeyPress: () => void }).testKeyPress())
+  await button(page, 'Settings').click()
+  await page.getByLabel('Start or stop from any app').selectOption('Control+Shift+F7')
+  await expect(page.getByLabel('Start or stop from any app')).toHaveValue('Control+Shift+F7')
+  const tray = page.getByRole('switch', { name: 'Keep running when closed' })
+  if ((await tray.count()) && !(await tray.isChecked())) await tray.click()
+  await capture(page, 'settings')
+  await button(page, 'Close dialog').click()
+  if (
+    process.platform !== 'darwin' &&
+    (await page.evaluate(async () => (await window.studio.info()).keepRunning))
+  ) {
+    await button(page, 'Close Framecue').click()
+    await expect
+      .poll(() =>
+        app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()
+            .find((w) => w.webContents.getURL().startsWith('file:'))!
+            .isVisible(),
+        ),
+      )
+      .toBe(false)
+    await expect(button(page, 'Preview source')).toBeAttached()
+  }
+  await key()
+  await expect(button(page, 'Stop recording')).toBeAttached()
+  await expect(page.locator('.timer')).not.toHaveText('00:00:00')
+  await key()
+  await expect(page.locator('.quick-head')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New thread', exact: true })).toBeVisible()
+  await button(page, 'Dismiss send window').click()
+  expect(await t3.messages()).toHaveLength(0)
+})
+
+test('advanced settings run a renamed CLI, preserve custom commands and switch recording folders', async ({
+  studio,
+}) => {
+  const { app, page, dir, t3 } = studio
+  const launcher = join(
+    t3.env.T3CODE_HOME,
+    'bin',
+    'studio control' + (process.platform === 'win32' ? '.cmd' : ''),
+  )
+  await copyFile(t3.env.T3CODE_CLI_PATH, launcher)
+  await button(page, 'Settings').click()
+  await button(page, 'T3 CLI').click()
+  await expect(page.getByLabel('Start a new thread', { exact: true })).toHaveValue(/thread start/)
+  await capture(page, 'cli-settings')
+  await page.getByLabel('Launcher name or full path', { exact: true }).fill(launcher)
+  const list = page.getByLabel('List threads', { exact: true })
+  await list.fill('thread list --json')
+  await button(page, 'Test CLI').click()
+  await expect(page.getByRole('alert')).toContainText('Add {project}')
+  await list.fill('thread list --project {project} --json --list-override')
+  await page
+    .getByLabel('Start a new thread', { exact: true })
+    .fill('thread start {project} - --title {title} --json --custom "alpha beta" {modelFlags}')
+  await page
+    .getByLabel('Send to a thread', { exact: true })
+    .fill('thread send {thread} - --json --custom-send')
+  await expect(page.locator('.command-example')).toContainText('--custom-send')
+  await button(page, 'Test CLI').click()
+  await expect(page.getByText('Connected · 1 project')).toBeVisible()
+  expect(await t3.messages()).toEqual([])
+  await button(page, 'Save changes').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const folder = join(dir, 'My recordings')
+  await button(page, 'Settings').click()
+  await button(page, 'Advanced').click()
+  await capture(page, 'media-settings')
+  await page.getByLabel('Recordings folder', { exact: true }).fill(folder)
+  await page.getByLabel('Recording name prefix').fill('../test')
+  await button(page, 'Save changes').click()
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.getByLabel('Recording name prefix').fill('Review Take')
+  await button(page, 'Save changes').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const info = await page.evaluate(() => window.studio.info())
+  expect(info.directory).toBe(folder)
+  expect(info.paths.cliPath).toBe(launcher)
+  expect(info.paths.commands?.list).toContain('--list-override')
+  const profile = await app.evaluate(({ app }) => app.getPath('userData'))
+  const saved = await readFile(join(profile, 't3-paths.json'), 'utf8')
+  expect(JSON.parse(saved).commands.send).toContain('--custom-send')
+  expect(JSON.parse(await readFile(join(profile, 'media-settings.json'), 'utf8')).filenamePrefix).toBe(
+    'Review Take',
+  )
+  await setMini(page, false)
+  await setup(page)
+  await record(page)
+  await expect(page.locator('.timer')).not.toHaveText('00:00:00')
+  await button(page, 'Stop recording').click()
+  await expect(page.getByText('Saved on this computer')).toBeVisible()
+  const [clip] = await page.evaluate(() => window.studio.list())
+  expect(clip.title.startsWith('Review Take · ')).toBe(true)
+  expect(clip.path.startsWith(join(folder, 'Review Take-'))).toBe(true)
+  await button(page, 'Preview CLI command').click()
+  await expect(page.getByRole('dialog').locator('.command-example')).toContainText(
+    '--custom "alpha beta"',
+  )
+  await expect(page.getByRole('dialog').locator('.command-example')).toContainText(launcher)
+  await button(page, 'Done').click()
+  expect(await t3.messages()).toEqual([])
+  await button(page, 'Send to T3 Code').click()
+  await expect(page.getByText('Sent to T3 Code')).toBeVisible()
+  const [call] = await t3.messages()
+  expect(call.args).toContain('alpha beta')
+  expect(call.message).toContain(clip.path)
+  await button(page, 'Share full recording again').click()
+  await button(page, 'Existing thread').click()
+  await page.locator('#thread').selectOption('t-main')
+  await button(page, 'Send to T3 Code').click()
+  await expect(page.getByText('Sent to T3 Code')).toBeVisible()
+  expect((await t3.messages())[1].args).toContain('--custom-send')
+  await button(page, 'Back to recordings').click()
+  await button(page, 'Settings').click()
+  await button(page, 'Advanced').click()
+  await button(page, 'Restore defaults').click()
+  await button(page, 'Save changes').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('No recordings yet')).toBeVisible()
+  expect((await stat(clip.path)).size).toBeGreaterThan(1000)
+})
+
+test('advanced mixer keeps app choices, levels and microphone independent across preview and hotkey stop', async ({
+  studio,
+}) => {
+  const { app, page, t3 } = studio
+  // Deterministic program audio. Native process isolation is separately exercised by native-mix.e2e.
+  const info = await page.evaluate(() => window.studio.info())
+  await app.evaluate(({ ipcMain }, info) => {
+    const programs = [
+      { id: '20', key: 'browser', name: 'Browser' },
+      { id: '21', key: 'music', name: 'Music player' },
+      { id: '22', key: 'call', name: 'Voice chat' },
+    ]
+    let active: string | undefined
+    let current: typeof programs = []
+    let frames = 0
+    for (const name of ['info', 'audioPrograms', 'startAudio', 'stopAudio', 'readAudio'])
+      ipcMain.removeHandler('studio:' + name)
+    ipcMain.handle('studio:info', () => ({ ...info, appAudio: true }))
+    ipcMain.handle('studio:audioPrograms', () => programs)
+    ipcMain.handle('studio:startAudio', (_event, id: string, keys: string[]) => {
+      if (active) throw new Error('Already running')
+      active = id
+      current = programs.filter((entry) => keys.includes(entry.key))
+      return current
+    })
+    ipcMain.handle('studio:stopAudio', (_event, id: string) => {
+      if (id === active) active = undefined
+    })
+    ipcMain.handle('studio:readAudio', async (_event, id: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 19))
+      if (active !== id) return []
+      const start = frames
+      frames += 960
+      return current.map((program) => {
+        const buffer = new Int16Array(960 * 2)
+        const frequency = program.id === '20' ? 330 : program.id === '21' ? 550 : 660
+        for (let i = 0; i < 960; i++) {
+          buffer[2 * i] = buffer[2 * i + 1] = Math.round(
+            2300 * Math.sin(((i + start) * frequency * 2 * Math.PI) / 48000),
+          )
+        }
+        return { id: program.id, pcm: new Uint8Array(buffer.buffer) }
+      })
+    })
+  }, info)
+  if (!info.appAudio) await page.reload()
+  await setMini(page, false)
+  await setup(page)
+  await button(page, 'Advanced audio').click()
+  const mixer = page.getByRole('dialog')
+  await button(page, 'Selected apps').click()
+  const add = page.getByLabel('Add an app', { exact: true })
+  await add.selectOption('browser')
+  await add.selectOption('music')
+  await add.selectOption('call')
+  const volume = (name: string) => page.getByRole('slider', { name: name + ' volume', exact: true })
+  await volume('Browser').fill('70')
+  await volume('Microphone').fill('115')
+  await volume('Voice chat').fill('130')
+  await volume('Music player').fill('35')
+  await button(page, 'Mute Music player').click()
+  await mixer.getByRole('button', { name: 'Preview source' }).click()
+  await expect(mixer.getByRole('button', { name: 'Close preview' })).toBeVisible()
+  await expect
+    .poll(() =>
+      mixer
+        .locator('[data-meter="app.browser"]')
+        .evaluate((el) => Number(el.getAttribute('style')?.split(':')[1]?.split(';')[0]) || 0),
+    )
+    .toBeGreaterThan(0.2)
+  await capture(page, 'mixer')
+  await button(page, 'Done').click()
+  await expect(page.getByRole('switch', { name: 'App audio' })).toBeChecked()
+  await record(page)
+  await button(page, 'Advanced audio').click()
+  await expect(volume('Microphone')).toHaveValue('115')
+  await expect(volume('Browser')).toHaveValue('70')
+  await expect(button(page, 'All desktop audio')).toBeDisabled()
+  await expect(button(page, 'Unmute Music player')).toBeVisible()
+  await button(page, 'Reset Browser to 100%').click()
+  await expect(volume('Browser')).toHaveValue('100')
+  await volume('App mix').fill('75')
+  await expect(page.locator('.timer')).not.toHaveText('00:00:00')
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()
+      .find((win) => win.webContents.getURL().startsWith('file:'))!
+      .webContents.send('studio-command', 'toggle')
+  })
+  await expect(page.locator('.quick-head')).toBeVisible()
+  await expect(mixer).toHaveCount(0)
+  const [clip] = await page.evaluate(() => window.studio.list())
+  expect(clip.microphone).toBe(true)
+  expect(clip.systemAudio).toBe(true)
+  expect(clip.warning).toBeUndefined()
+  const mix = await page.evaluate(() => JSON.parse(localStorage.getItem('framecue.inputs') || '{}').mix)
+  expect(mix.systemAudio).toBe(75)
+  expect(mix.apps[0]).toEqual({ key: 'browser', name: 'Browser', volume: 100, muted: false })
+  expect(mix.apps[1].muted).toBe(true)
+  expect(mix.apps[2].volume).toBe(130)
+  expect(await t3.messages()).toEqual([])
+})
+
+base(
+  'CLI, media and mixer overrides persist across a full process restart without recording on launch',
+  async ({}, testInfo) => {
+    const dir = testInfo.outputPath('restart')
+    const profile = join(dir, 'profile')
+    await mkdir(profile, { recursive: true })
+    const t3 = await mockT3(dir)
+    const executablePath = process.env.FRAMECUE_EXECUTABLE || undefined
+    const env = { ...process.env, ...t3.env, FRAMECUE_RECORDINGS: join(dir, 'videos') } as Record<
+      string,
+      string
+    >
+    delete env.ELECTRON_RUN_AS_NODE
+    const open = () =>
+      electron.launch({
+        executablePath,
+        env,
+        args: [`--user-data-dir=${profile}`, ...(executablePath ? [] : ['.'])],
+        timeout: 60000,
+      })
+    const paths = {
+      baseDir: t3.env.T3CODE_HOME,
+      cliPath: t3.env.T3CODE_CLI_PATH,
+      commands: { list: 'thread list --project {project} --json --testing' },
+    }
+    const files = { directory: join(dir, 'review folder'), filenamePrefix: 'My demo' }
+    const first = await open()
+    try {
+      const page = await first.firstWindow()
+      await expect(button(page, 'Start recording')).toBeVisible()
+      await page.evaluate(
+        async ({ paths, files }) => {
+          await window.studio.saveCli(paths)
+          await window.studio.saveFiles(files)
+        },
+        { paths, files },
+      )
+      await button(page, 'Advanced audio').click()
+      await page.getByRole('slider', { name: 'Microphone volume' }).fill('83')
+      await button(page, 'Done').click()
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () => JSON.parse(localStorage.getItem('framecue.inputs') || '{}').mix?.microphone,
+          ),
+        )
+        .toBe(83)
+    } finally {
+      await first.close()
+    }
+    const second = await open()
+    try {
+      const page = await second.firstWindow()
+      await expect(button(page, 'Start recording')).toBeVisible()
+      const info = await page.evaluate(() => window.studio.info())
+      expect(info.paths).toEqual(paths)
+      expect(info.files).toEqual(files)
+      expect(info.directory).toBe(files.directory)
+      expect(await page.evaluate(() => window.studio.list())).toEqual([])
+      await button(page, 'Advanced audio').click()
+      await expect(page.getByRole('slider', { name: 'Microphone volume' })).toHaveValue('83')
+      await button(page, 'Done').click()
+      const check = await page.evaluate((paths) => window.studio.testCli(paths), info.paths)
+      expect(check.threads).toBe(1)
+      expect(await t3.messages()).toEqual([])
+    } finally {
+      await second.close()
+    }
+  },
+)

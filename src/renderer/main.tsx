@@ -1,0 +1,285 @@
+import { createRoot } from 'react-dom/client'
+import { useEffect, useState } from 'react'
+import {
+  FilmStripIcon,
+  GearSixIcon,
+  MinusIcon,
+  SquareIcon,
+  UploadSimpleIcon,
+  VideoCameraIcon,
+  XIcon,
+} from './icons'
+import type { StudioInfo } from '../shared/bridge'
+import type { Clip } from '../shared/types'
+import { messageOf } from '../shared/format'
+import { Modal, Notice, Spinner } from './components'
+import { LiveSetup } from './Delivery'
+import { Library, Review } from './Library'
+import { ImportPanel } from './ImportPanel'
+import { Settings, SourceChooser } from './Setup'
+import { AdvancedAudio } from './AdvancedAudio'
+import { Mini, Studio } from './Studio'
+import { useRecorder } from './useRecorder'
+import logo from './art/framecue.svg'
+import '@fontsource-variable/geist'
+import '@fontsource-variable/geist-mono'
+import './styles.css'
+import './panels.css'
+import './handoff.css'
+import './mixer.css'
+import './settings.css'
+
+type View = 'studio' | 'library' | 'review'
+type Dialog = 'cli-settings' | 'mixer' | 'source' | 'settings' | 'live' | 'import' | null
+
+function Framecue({ initial }: { initial: StudioInfo }) {
+  const [info, setInfo] = useState(initial)
+  const [view, setView] = useState<View>('studio')
+  const [clip, setClip] = useState<Clip>()
+  const [modal, show] = useState<Dialog>(null)
+  const [busy, setBusy] = useState(false)
+  const [quick, setQuick] = useState(false)
+  const mac = initial.platform === 'darwin'
+  const recorder = useRecorder(info, (saved, usingShortcut) => {
+    show(null)
+    setQuick(usingShortcut)
+    setClip(saved)
+    setView('review')
+  })
+  const locked = recorder.locked || busy
+  const close = () => show(null)
+  const settings = () => show('settings')
+  const win = window.studio.window
+
+  function expand() {
+    setQuick(false)
+    void win('restore')
+  }
+
+  function dismiss() {
+    if (busy) return
+    setQuick(false)
+    setClip(undefined)
+    setView('studio')
+    recorder.setRelay(undefined)
+    void win('dismiss')
+  }
+
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && quick && !modal && !busy) dismiss()
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+
+  useEffect(() =>
+    window.studio.onCommand((command) => {
+      if (command === 'stop') {
+        show(null)
+        void recorder.stop()
+      } else if (command === 'pause') recorder.pause()
+      else if (command === 'hide') {
+        void recorder.closePreview()
+        document.querySelectorAll('video').forEach((video) => video.pause())
+        show(null)
+      } else if (recorder.recording || recorder.phase === 'starting') {
+        show(null)
+        void recorder.stop(undefined, true)
+      } else if (
+        !locked &&
+        (modal === 'mixer' || (!modal && !document.querySelector('[role=dialog]')))
+      ) {
+        show(null)
+        if (quick) expand()
+        setClip(undefined)
+        setView('studio')
+        void recorder.startShortcut()
+      } else if (modal || busy) void win('focus')
+    }),
+  )
+
+  function navigate(next: View) {
+    if (locked || view === next) return
+    void recorder.closePreview()
+    recorder.setRelay(undefined)
+    recorder.setLive(undefined)
+    setClip(undefined)
+    setView(next)
+  }
+
+  if (recorder.compact) return <Mini rec={recorder} />
+  if (recorder.quickSaving)
+    return (
+      <div className="quick-saving">
+        <Spinner />
+        Saving recording…
+      </div>
+    )
+  return (
+    <div className={['app', mac && 'mac', quick && 'quick'].filter(Boolean).join(' ')}>
+      <header
+        className="titlebar"
+        onDoubleClick={(e) => {
+          if (e.target === e.currentTarget) void win('maximize')
+        }}
+      >
+        <div className="brand">
+          <img alt="" src={logo} width="32" height="32" />
+          <span>Framecue</span>
+        </div>
+        <nav className="tabs" aria-label="Workspace">
+          <button aria-pressed={view === 'studio'} disabled={locked} onClick={() => navigate('studio')}>
+            <VideoCameraIcon weight={view === 'studio' ? 'fill' : 'regular'} />
+            Studio
+          </button>
+          <button aria-pressed={view !== 'studio'} disabled={locked} onClick={() => navigate('library')}>
+            <FilmStripIcon weight={view !== 'studio' ? 'fill' : 'regular'} />
+            Recordings
+          </button>
+        </nav>
+        <div className="window-actions">
+          <button
+            className="secondary small import"
+            title="Import a video from a phone or this computer"
+            aria-label="Import video"
+            disabled={locked}
+            onClick={() => {
+              void recorder.closePreview()
+              show('import')
+            }}
+          >
+            <UploadSimpleIcon size={17} />
+            <span>Import</span>
+          </button>
+          <button
+            className="icon"
+            title="Settings"
+            aria-label="Settings"
+            disabled={locked}
+            onClick={settings}
+          >
+            <GearSixIcon />
+          </button>
+          {!mac && (
+            <div className="window-controls">
+              <button onClick={() => void win('minimize')} aria-label="Minimize">
+                <MinusIcon size={14} />
+              </button>
+              <button onClick={() => void win('maximize')} aria-label="Maximize or restore">
+                <SquareIcon size={12} />
+              </button>
+              <button onClick={() => void win('close')} aria-label="Close Framecue">
+                <XIcon size={15} />
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      {view === 'studio' && (
+        <Studio
+          rec={recorder}
+          info={info}
+          select={() => show('source')}
+          openLive={() => show('live')}
+          openMixer={() => show('mixer')}
+          settings={settings}
+        />
+      )}
+      {view === 'library' && (
+        <Library
+          key={info.directory}
+          back={() => navigate('studio')}
+          open={(item) => {
+            setClip(item)
+            setView('review')
+          }}
+        />
+      )}
+      {view === 'review' && clip && (
+        <Review
+          key={clip.id}
+          clip={clip}
+          setClip={setClip}
+          relay={recorder.relay}
+          busy={busy}
+          quick={quick}
+          expand={expand}
+          dismiss={dismiss}
+          onBusy={setBusy}
+          profile={JSON.stringify(info.paths)}
+          settings={() => show('cli-settings')}
+          leave={() => navigate('library')}
+        />
+      )}
+
+      {modal === 'mixer' && <AdvancedAudio info={info} rec={recorder} close={close} />}
+      {modal === 'source' && (
+        <SourceChooser
+          current={recorder.source}
+          close={close}
+          portal={info.usePortal}
+          choose={(source) => {
+            recorder.adjust({}, source)
+            close()
+          }}
+        />
+      )}
+      {(modal === 'settings' || modal === 'cli-settings') && (
+        <Settings
+          close={close}
+          info={info}
+          compact={recorder.config.compact}
+          setCompact={(compact) => recorder.adjust({ compact })}
+          cli={modal === 'cli-settings'}
+          canSwitch={view !== 'review'}
+          update={(value) => {
+            setInfo((current) => ({ ...current, ...value }))
+            if (value.paths) recorder.setLive(undefined)
+          }}
+          saveFiles={async (files) => {
+            await recorder.closePreview()
+            const updated = await window.studio.saveFiles(files)
+            setInfo(updated)
+            recorder.setLive(undefined)
+          }}
+        />
+      )}
+      {modal === 'live' && (
+        <LiveSetup
+          close={close}
+          apply={(live) => {
+            recorder.setLive(live)
+            close()
+          }}
+          settings={() => show('cli-settings')}
+        />
+      )}
+      {modal === 'import' && (
+        <ImportPanel
+          close={close}
+          imported={(video) => {
+            recorder.setRelay(undefined)
+            recorder.setLive(undefined)
+            setClip(video)
+            setView('review')
+            close()
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+const root = createRoot(document.getElementById('root')!)
+void window.studio
+  .info()
+  .then((initial) => root.render(<Framecue initial={initial} />))
+  .catch((error) =>
+    root.render(
+      <Modal title="Unable to open the studio" close={() => void window.studio.window('close')}>
+        <Notice>{messageOf(error)}</Notice>
+      </Modal>,
+    ),
+  )

@@ -1,0 +1,141 @@
+import type { ElectronApplication } from '@playwright/test'
+
+const pattern = `<!doctype html>
+<html lang="en"><title>Framecue Test Pattern</title>
+<style>
+  body { margin: 0; background: #19201f; color: white; font: 40px monospace }
+  header { height: 64vh; background: linear-gradient(90deg, #f8d069 25%, #f28a64 25% 50%, #19897c 50% 75%, #a8c8ed 75%) }
+  div { width: 10px; height: 10vh; background: white; animation: move 2s linear infinite alternate }
+  p { margin: 4vh 5vw }
+  @keyframes move { to { transform: translateX(95vw) } }
+</style>
+<header></header><div></div><p>Framecue Test Pattern</p></html>`
+
+function installTestAudio() {
+  const media = navigator.mediaDevices
+  const display = media.getDisplayMedia.bind(media)
+  async function tone(frequency: number) {
+    const context = new AudioContext()
+    const oscillator = context.createOscillator()
+    const gain = context.createGain()
+    const destination = context.createMediaStreamDestination()
+    gain.gain.value = 0.1
+    oscillator.frequency.value = frequency
+    oscillator.connect(gain).connect(destination)
+    oscillator.start()
+    await context.resume()
+    const [track] = destination.stream.getAudioTracks()
+    const stop = track.stop.bind(track)
+    track.stop = () => {
+      stop()
+      if (context.state !== 'closed') void context.close()
+    }
+    return track
+  }
+  Object.defineProperties(media, {
+    enumerateDevices: {
+      configurable: true,
+      value: async () => [
+        { deviceId: 'test-mic', groupId: 'test', kind: 'audioinput', label: 'Synthetic microphone' },
+      ],
+    },
+    getUserMedia: {
+      configurable: true,
+      value: async () => new MediaStream([await tone(880)]),
+    },
+    getDisplayMedia: {
+      configurable: true,
+      // Exercise Chromium's native display API. Never request real loopback.
+      value: async (request: DisplayMediaStreamOptions = {}) => {
+        const stream = await display({ ...request, audio: false })
+        if (request.audio) stream.addTrack(await tone(220))
+        return stream
+      },
+    },
+  })
+  media.dispatchEvent(new Event('devicechange'))
+}
+
+/** Call once after launch, before any source selection. No OS desktop enumeration. */
+export async function syntheticWindow(app: ElectronApplication): Promise<void> {
+  await installWindow(app, false)
+}
+
+/** Opt-in Windows smoke. Capture just the test window through the production handler. */
+export async function nativeTestWindow(app: ElectronApplication): Promise<void> {
+  if (process.platform !== 'win32') throw new Error('Native window smoke is for Windows.')
+  await installWindow(app, true)
+}
+
+async function installWindow(app: ElectronApplication, native: boolean) {
+  const studio = await app.firstWindow()
+  await studio.waitForLoadState()
+  await studio.addInitScript(installTestAudio)
+  await studio.evaluate(installTestAudio)
+  await app.evaluate(
+    async ({ BrowserWindow, desktopCapturer, nativeImage, session }, { html, native }) => {
+      const [recorder] = BrowserWindow.getAllWindows()
+      const testWindow = new BrowserWindow({
+        show: false,
+        width: 800,
+        height: 450,
+        frame: false,
+        skipTaskbar: true,
+        webPreferences: { backgroundThrottling: false, sandbox: true, nodeIntegration: false },
+      })
+      recorder.once('closed', () => {
+        if (!testWindow.isDestroyed()) testWindow.destroy()
+      })
+      await testWindow.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+      if (process.platform === 'linux') {
+        // Give X11 a backing surface for the hidden pattern even without a window manager.
+        testWindow.setBounds({ x: 0, y: 0, width: 800, height: 450 })
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await testWindow.webContents.capturePage()
+            break
+          } catch (error) {
+            // Xvfb can acknowledge the resize before Viz presents its first frame.
+            if (attempt === 4 || !String(error).includes('UnknownVizError')) throw error
+            await new Promise((resolve) => setTimeout(resolve, 50 * 2 ** attempt))
+          }
+        }
+      }
+      if (native) {
+        testWindow.setIgnoreMouseEvents(true)
+        testWindow.showInactive()
+      }
+      // Hidden windows can lack a compositor surface until capture begins.
+      const palette = [0xfff8d069, 0xfff28a64, 0xff19897c, 0xffa8c8ed]
+      const bitmap = Buffer.alloc(320 * 180 * 4)
+      for (let i = 0; i < 320 * 180; i++) {
+        bitmap.writeUInt32LE(i < 320 * 115 ? palette[Math.floor((i % 320) / 80)] : 0xff19201f, i * 4)
+      }
+      const thumbnail = nativeImage.createFromBitmap(bitmap, { width: 320, height: 180 })
+      // Both paths make the test pattern the only available source.
+      const source = {
+        name: 'Framecue Test Pattern',
+        id: native ? testWindow.getMediaSourceId() : 'window:framecue-test:0',
+        display_id: '',
+        appIcon: nativeImage.createEmpty(),
+        thumbnail,
+      }
+      desktopCapturer.getSources = async () => (testWindow.isDestroyed() ? [] : [source])
+      if (native) return
+      // Electron permits WebFrameMain as a capture target. Use that here as
+      // hidden native windows cannot reliably be captured on Windows.
+      session.defaultSession.setDisplayMediaRequestHandler((request, grant) => {
+        if (
+          testWindow.isDestroyed() ||
+          request.audioRequested ||
+          request.frame !== recorder.webContents.mainFrame
+        ) {
+          grant(null)
+          return
+        }
+        grant({ video: testWindow.webContents.mainFrame })
+      })
+    },
+    { html: pattern, native },
+  )
+}
