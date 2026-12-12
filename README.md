@@ -2,7 +2,7 @@
 
 Framecue is a desktop screen and voice recorder for T3 Code. Leave it running while you work. Press **Ctrl + Shift + F8** once to record and again to choose a destination. Framecue saves the video before it asks where to send it.
 
-[Download Framecue 0.1.1](https://github.com/DapperMickie/framecue/releases/tag/v0.1.1) · [T3 CLI setup](docs/t3.md) · [Build from source](#build-and-test)
+[Download Framecue 0.1.3](https://github.com/DapperMickie/framecue/releases/tag/v0.1.3) · [T3 CLI setup](docs/t3.md) · [Build from source](#build-and-test)
 
 ![Framecue Studio with source, resolution, microphone and delivery controls](docs/screenshots/studio.png)
 
@@ -10,9 +10,9 @@ Framecue is a desktop screen and voice recorder for T3 Code. Leave it running wh
 
 | Platform | Launch |
 | --- | --- |
-| Windows x64 | Extract the **entire** [Windows ZIP](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Framecue-0.1.1-win-x64.zip) and run `Framecue.exe`. This preview is unsigned. |
-| macOS 13+ | Download the [Apple Silicon](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Framecue-0.1.1-mac-arm64.zip) or [Intel](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Framecue-0.1.1-mac-x64.zip) ZIP. These builds are ad-hoc signed, unnotarized and untested on a Mac. See [Mac setup](docs/macos.md). |
-| Linux x64 | Make the [AppImage](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Framecue-0.1.1-linux-x86_64.AppImage) executable and launch it. If FUSE is unavailable, use `--appimage-extract-and-run`. |
+| Windows x64 | Extract the **entire** [Windows ZIP](https://github.com/DapperMickie/framecue/releases/download/v0.1.3/Framecue-0.1.3-win-x64.zip) and run `Framecue.exe`. This preview is unsigned. |
+| macOS 13+ | Download the [Apple Silicon](https://github.com/DapperMickie/framecue/releases/download/v0.1.3/Framecue-0.1.3-mac-arm64.zip) or [Intel](https://github.com/DapperMickie/framecue/releases/download/v0.1.3/Framecue-0.1.3-mac-x64.zip) ZIP. These builds are ad-hoc signed, unnotarized and untested on a Mac. See [Mac setup](docs/macos.md). |
+| Linux x64 | Make the [AppImage](https://github.com/DapperMickie/framecue/releases/download/v0.1.3/Framecue-0.1.3-linux-x86_64.AppImage) executable and launch it. If FUSE is unavailable, use `--appimage-extract-and-run`. |
 | Android 10+ | Use the [companion test APK](https://github.com/DapperMickie/framecue/releases/download/v0.1.1/Framecue-0.1.0-android-debug.apk) or the built-in screen recorder. [Transfer the resulting MP4](mobile/android/README.md) to the desktop for T3. |
 | iPhone and iPad | Use Screen Recording in Control Center, then choose the video in Photos through [phone transfer](docs/phone.md). |
 
