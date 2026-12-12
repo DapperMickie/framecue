@@ -106,8 +106,9 @@ def main():
             command = [args.zig, "cc", "-target", target + "-macos.13.0"]
             obj = directory / "FramecueAudio.o"
             binary = directory / "framecue-audio"
+            # Disable Zig's default debug info so Mach-O STABS omit local source and object paths.
             subprocess.run(command + [
-                "-DFRAMECUE_CROSS=1", "-fobjc-arc", "-fblocks", "-O2", "-Wall", "-Werror",
+                "-DFRAMECUE_CROSS=1", "-fobjc-arc", "-fblocks", "-O2", "-g0", "-Wall", "-Werror",
                 "-c", ROOT / "FramecueAudio.m", "-o", obj,
             ], check=True)
             # Leave room for the package signer's LC_CODE_SIGNATURE on Intel.
