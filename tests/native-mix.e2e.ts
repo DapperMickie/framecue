@@ -61,7 +61,7 @@ if (['win32', 'linux'].includes(process.platform) && process.env.FRAMECUE_NATIVE
           if (await mini.isChecked()) await mini.click()
           await button('Close dialog').click()
           await button('Choose screen or window').click()
-          await button('Windows').click()
+          await button('Window(s)').click()
           await button('Framecue Test Pattern').click()
           await page.getByLabel('Resolution').selectOption('720')
           const microphone = page.getByRole('switch', { name: 'Microphone', exact: true })

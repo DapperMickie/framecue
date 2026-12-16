@@ -173,3 +173,26 @@ test('disable during startup cannot publish a stale endpoint or remove another s
   server.disable()
   assert.equal(await readFile(file, 'utf8'), '{"token":"replacement"}')
 })
+
+test('pixel boxes use the recording size and leave space around text', async (t) => {
+  const { server, cli } = await setup(t, async (command) =>
+    command.action === 'status' ? { width: 1216, height: 788 } : command,
+  )
+  await server.enable()
+  assert.deepEqual(await cli('box-px', '561', '302', '664', '316'), {
+    action: 'box',
+    x: 552 / 1216,
+    y: 293 / 788,
+    x2: 673 / 1216,
+    y2: 325 / 788,
+  })
+  assert.deepEqual(await cli('box-px', '2', '3', '1215', '787', '10'), {
+    action: 'box',
+    x: 0,
+    y: 0,
+    x2: 1,
+    y2: 1,
+  })
+  await assert.rejects(cli('box-px', '1', '2', '1220', '20'), /inside/)
+  await assert.rejects(cli('box-px', '1', '2', '20', '3', '-1'), /padding/)
+})

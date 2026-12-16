@@ -23,7 +23,10 @@ export interface Clip extends ClipMeta {
   warning?: string
 }
 
+export type Frame = { x: number; y: number; width: number; height: number }
+
 export interface CaptureOptions {
+  frame?: Frame
   /** Capture the microphone without opening a screen, scene or system audio source. */
   voiceOnly?: boolean
   plan?: ScenePlan

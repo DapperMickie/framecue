@@ -3,7 +3,7 @@ import { test, type TestContext } from 'node:test'
 import { setImmediate as tick } from 'node:timers/promises'
 import { inkVideo, supportsInkVideo } from '../src/renderer/capture/ink-video'
 
-function setup(t: TestContext, write?: () => Promise<void>) {
+function setup(t: TestContext, write?: () => Promise<void>, crop?: import('../src/shared/types').Frame) {
   let now = 0
   const frames = new Set<Frame>()
   const sent: Array<[number, string]> = []
@@ -37,7 +37,7 @@ function setup(t: TestContext, write?: () => Promise<void>) {
       return {
         canvas: this,
         drawImage: (layer: Frame | { pixels: string }, ...rect: number[]) => {
-          assert.deepEqual(rect, [0, 0, 1280, 720])
+          assert.deepEqual(rect, crop ? [320, 180, 640, 360, 0, 0, 320, 180] : [0, 0, 1280, 720])
           this.pixels = layer instanceof Frame ? layer.pixels : this.pixels + layer.pixels
         },
       }
@@ -77,7 +77,7 @@ function setup(t: TestContext, write?: () => Promise<void>) {
   install('OffscreenCanvas', Canvas)
   assert.ok(supportsInkVideo())
   const source = { readyState: 'live', muted: false, enabled: true }
-  const video = inkVideo(source as MediaStreamTrack, 30, abort.signal, (e) => errors.push(e))
+  const video = inkVideo(source as MediaStreamTrack, 30, abort.signal, (e) => errors.push(e), crop, 180)
   t.after(() => abort.abort())
   return {
     source,
@@ -190,4 +190,15 @@ test('a failed generator closes frames and reports only once', async (t) => {
   )
   assert.equal(video.track.readyState, 'ended')
   assert.equal(frames.size, 0)
+})
+
+test('frame selection crops the first and subsequent frames before applying the height limit', async (t) => {
+  const { push, sent, errors } = setup(t, undefined, { x: 0.25, y: 0.25, width: 0.5, height: 0.5 })
+  await push('first', 0)
+  await push('second', 100000)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(sent, [
+    [0, 'first'],
+    [100000, 'second'],
+  ])
 })

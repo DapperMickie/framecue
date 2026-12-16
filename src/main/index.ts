@@ -41,6 +41,7 @@ import {
   validateFiles,
 } from './preferences'
 import { cleanNote, recordingPrompt } from './prompt'
+import { selectFrame } from './frame'
 import { SourcePicker, supportSystemAudio, usePortal } from './sources'
 import { AgentServer } from './agent-server'
 import QRCode from 'qrcode'
@@ -358,6 +359,7 @@ async function start() {
       if (closing) win.close()
     }
   })
+  handle('selectFrame', (id) => selectFrame(win, id))
   handle('sources', (kind) => picker.list(kind))
   handle('audioPrograms', () => audio.programs())
   handle('startAudio', (id, keys) => audio.start(id, keys))

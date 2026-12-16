@@ -45,6 +45,7 @@ First [set up scenes](../README.md#compare-windows-in-one-recording) with the em
 | `start --window "<title or ID>"` | Record one specific window for this take. |
 | `scene <number> [cut\|fade\|slide]` | Switch by scene position, starting at 1. Omit the transition to use the current setting. |
 | `point x y [label]`, `text x y "label"` | Mark a location or add text. Labels can contain up to 512 characters. |
+| `box-px left top right bottom [padding]` | Measure the target in a full-size recording frame. Framecue adds space around it in pixels. Use 0 for exact edges. |
 | `box x y x2 y2`, `circle x y x2 y2` | Supply opposite corners of the rectangle or ellipse's bounding box. |
 | `arrow x y x2 y2` | Draw from the first point to the second. |
 | `clear`, `stop` | Remove marks from future frames or finish the agent's take. |

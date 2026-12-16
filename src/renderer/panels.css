@@ -64,7 +64,7 @@
   margin: 16px 0 22px;
 }
 .chooser-header .segment {
-  width: 265px;
+  width: min(438px, calc(100% - 48px));
 }
 .dialog-actions {
   justify-content: flex-end;

@@ -12,6 +12,7 @@ const usage = [
   'scene <number starting at 1> [cut|fade|slide]',
   'point <x> <y> [label]',
   'text <x> <y> <label>',
+  'box-px <left> <top> <right> <bottom> [padding]  (recorded frame pixels)',
   'box|circle|arrow <x> <y> <x2> <y2>',
   'Coordinates run from 0 to 1, with (0,0) at the top left.',
 ].join('\n')
@@ -29,6 +30,39 @@ function coordinate(raw) {
   if (!raw?.trim() || !Number.isFinite(value) || value < 0 || value > 1)
     throw new Error('Use coordinates between 0 and 1.')
   return value
+}
+
+function pixelBox(args, { width, height }) {
+  if (!(width > 0 && height > 0))
+    throw new Error('Start a recording and use its session before drawing.')
+  const [left, top, right, bottom, padding = Math.ceil(Math.max(6, Math.min(width, height) / 90))] =
+    args.map(Number)
+  if (
+    args.length < 4 ||
+    args.length > 5 ||
+    args.some((v) => !v.trim() || !Number.isFinite(Number(v))) ||
+    left < 0 ||
+    top < 0 ||
+    right > width ||
+    bottom > height ||
+    left >= right ||
+    top >= bottom ||
+    padding < 0
+  )
+    throw new Error(
+      'Use left top right bottom inside the ' +
+        width +
+        ' × ' +
+        height +
+        ' recording and nonnegative padding.',
+    )
+  return {
+    action: 'box',
+    x: Math.max(0, left - padding) / width,
+    y: Math.max(0, top - padding) / height,
+    x2: Math.min(width, right + padding) / width,
+    y2: Math.min(height, bottom + padding) / height,
+  }
 }
 
 function commandFor([action, ...args]) {
@@ -137,7 +171,10 @@ try {
   }
   if (args[0] === '--help' || args[0] === '-h') console.log(usage)
   else {
-    const command = commandFor(args)
+    const command =
+      args[0] === 'box-px'
+        ? pixelBox(args.slice(1), await invoke(endpoint(profile), { action: 'status' }, session))
+        : commandFor(args)
     console.log(
       JSON.stringify(
         await invoke(endpoint(profile), command, command.action === 'start' ? undefined : session),

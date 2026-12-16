@@ -24,6 +24,8 @@ export function inkVideo(
   fps: number,
   signal: AbortSignal,
   onError: (err: Error) => void,
+  crop?: import('../../shared/types').Frame,
+  maxHeight = 0,
 ) {
   signal.throwIfAborted()
   const track = new MediaStreamTrackGenerator({ kind: 'video' })
@@ -80,13 +82,21 @@ export function inkVideo(
     // Keep an unmodified source for the next edit. A clone shares its buffer.
     // Repeated frames (including clears) must be rebuilt from pixels. Chromium
     // can otherwise reuse the old capture time even with a timestamp override.
-    if (!ink && timestamp === frame.timestamp) return frame.clone()
-    const { displayWidth: width, displayHeight: height } = frame
+    if (!crop && !ink && timestamp === frame.timestamp) return frame.clone()
+    const { displayWidth: w, displayHeight: h } = frame
+    const x = crop ? Math.ceil(w * crop.x - 1e-7) : 0,
+      y = crop ? Math.ceil(h * crop.y - 1e-7) : 0
+    const sw = crop ? Math.floor(w * (crop.x + crop.width) + 1e-7) - x : w
+    const sh = crop ? Math.floor(h * (crop.y + crop.height) + 1e-7) - y : h
+    const scale = crop && maxHeight ? Math.min(1, maxHeight / sh) : 1
+    const width = Math.round(sw * scale),
+      height = Math.round(sh * scale)
     if (!context || context.canvas.width !== width || context.canvas.height !== height) {
       context = new OffscreenCanvas(width, height).getContext('2d', { alpha: false })
       if (!context) throw new Error('Could not draw onto the recording.')
     }
-    context.drawImage(frame, 0, 0, width, height)
+    if (crop) context.drawImage(frame, x, y, sw, sh, 0, 0, width, height)
+    else context.drawImage(frame, 0, 0, width, height)
     if (ink?.width && ink.height) context.drawImage(ink, 0, 0, width, height)
     return new VideoFrame(context.canvas, { timestamp })
   }

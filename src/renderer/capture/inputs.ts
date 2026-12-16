@@ -1,6 +1,6 @@
 import type { CaptureBridge, CaptureOptions, CapturePreview } from '../../shared/types'
 import { withDeadline } from './chunk-writer'
-import { supportsInkVideo } from './ink-video'
+import { inkVideo, supportsInkVideo } from './ink-video'
 import { sceneVideo } from './scene-video'
 import { validateScenePlan } from '../../shared/scenes'
 
@@ -148,14 +148,14 @@ export async function openInputs(
       devices.getDisplayMedia({
         video: {
           frameRate: { ideal: options.fps, max: options.fps },
-          ...(options.maxHeight > 0 && { height: { max: options.maxHeight } }),
+          ...(!options.frame && options.maxHeight > 0 && { height: { max: options.maxHeight } }),
         },
         audio,
       }),
       signal,
     )
     primary ??= display
-    drawing = plan ? 'preview' : mode || undefined
+    drawing = plan || options.frame ? 'preview' : mode || undefined
     const track = display.getVideoTracks()[0]
     if (!track || track.readyState !== 'live')
       throw new Error('The selected video source is unavailable.')
@@ -171,7 +171,10 @@ export async function openInputs(
     )
   }
   const scenes = plan && sceneVideo(tracks, plan, options.maxHeight, options.fps, signal, onError)
-  const video = scenes?.track ?? tracks[0]
+  const video =
+    options.frame && !voice && !plan
+      ? inkVideo(tracks[0], options.fps, signal, onError, options.frame, options.maxHeight).track
+      : (scenes?.track ?? tracks[0])
 
   let mic: MediaStreamTrack | undefined
   if (voice || options.microphone) {

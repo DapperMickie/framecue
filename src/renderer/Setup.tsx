@@ -16,17 +16,29 @@ import { LocalFile, Modal, Notice, Select, Spinner, Toggle } from './components'
 import { drawingShortcut, shortcutChoices, shortcutParts } from '../shared/shortcuts'
 
 export function SourceChooser({
+  multiple,
   current,
   close,
   choose,
   portal,
 }: {
+  multiple: () => void
   current: Source
   close: () => void
   choose: (value: Source) => void
   portal: boolean
 }) {
-  const [kind, setKind] = useState<SourceKind>(current.kind)
+  const [mode, setMode] = useState<SourceKind | 'frame'>(current.frame ? 'frame' : current.kind)
+  const kind = mode === 'frame' ? 'screen' : mode
+  async function pick(source: Source) {
+    if (mode !== 'frame') return choose(source)
+    try {
+      const frame = await window.studio.selectFrame(source.id)
+      if (frame) choose({ ...source, frame, name: 'Frame · ' + source.name })
+    } catch (reason) {
+      setError(messageOf(reason))
+    }
+  }
   const [list, setList] = useState<Source[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -62,13 +74,25 @@ export function SourceChooser({
       <div className="chooser-header">
         {!portal && (
           <div className="segment">
-            <button aria-pressed={kind === 'screen'} onClick={() => setKind('screen')}>
-              <MonitorIcon />
-              Screens
+            <button aria-pressed={mode === 'window'} onClick={() => setMode('window')}>
+              <AppWindowIcon /> Window(s)
             </button>
-            <button aria-pressed={kind === 'window'} onClick={() => setKind('window')}>
-              <AppWindowIcon />
-              Windows
+            <button aria-pressed={mode === 'screen'} onClick={() => setMode('screen')}>
+              <MonitorIcon />
+              Full screen
+            </button>
+            <button aria-pressed={mode === 'frame'} onClick={() => setMode('frame')}>
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+              >
+                <rect x="2" y="3" width="16" height="14" rx="2" strokeDasharray="4 2" />
+              </svg>
+              Select frame
             </button>
           </div>
         )}
@@ -81,6 +105,14 @@ export function SourceChooser({
           <ArrowsClockwiseIcon />
         </button>
       </div>
+      {mode === 'frame' && (
+        <p>Choose a screen, then drag over the area to record. Press Esc to cancel.</p>
+      )}
+      {mode === 'window' && !portal && (
+        <button className="secondary" onClick={multiple}>
+          Combine multiple windows
+        </button>
+      )}
       {loading && (
         <div className="loading">
           <Spinner />
@@ -91,13 +123,14 @@ export function SourceChooser({
       <div className="source-grid">
         {list.map((source) => {
           const chosen =
-            current.id === source.id || (current.id === 'primary' && source.name === 'Main display')
+            Boolean(current.frame) === (mode === 'frame') &&
+            (current.id === source.id || (current.id === 'primary' && source.name === 'Main display'))
           return (
             <button
               key={source.id}
               className="source"
               aria-pressed={chosen}
-              onClick={() => choose(source)}
+              onClick={() => void pick(source)}
               title={source.name}
             >
               <div className="thumb">

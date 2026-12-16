@@ -196,6 +196,7 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
           ...settings,
           ...(voice ? { voiceOnly: true, microphone: true, systemAudio: false } : {}),
           plan: scenes,
+          frame: voice || scenes ? undefined : chosen.frame,
           sourceId: voice ? 'microphone' : (scenes?.sources[0].id ?? chosen.id),
           sourceName: voice
             ? 'Voice note'
@@ -336,6 +337,7 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
   function applyPlan(next: ScenePlan) {
     if (state.current !== 'idle') return
     validateScenePlan(next)
+    setAdvanced(true)
     sceneIndex.current = next.active
     setPlan(next)
     try {

@@ -316,6 +316,10 @@ function Framecue({ initial }: { initial: StudioInfo }) {
         )}
         {modal === 'source' && (
           <SourceChooser
+            multiple={async () => {
+              await recorder.closePreview()
+              show('scenes')
+            }}
             current={recorder.source}
             close={close}
             portal={info.usePortal}

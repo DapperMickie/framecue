@@ -26,6 +26,7 @@ const bridge: StudioBridge = {
   importVideo: (address) => invoke('importVideo', address),
   cancelImport: () => invoke('cancelImport'),
   onImport: (fn) => listen('studio-import', fn),
+  selectFrame: (id) => invoke('selectFrame', id),
   sources: (kind) => invoke('sources', kind),
   audioPrograms: () => invoke('audioPrograms'),
   startAudio: (id, keys) => invoke('startAudio', id, keys),

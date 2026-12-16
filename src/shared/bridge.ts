@@ -1,4 +1,5 @@
 import type {
+  Frame,
   CaptureBridge,
   Clip,
   T3Delivery,
@@ -13,6 +14,7 @@ import type { AppAudioBridge } from './audio'
 
 export type SourceKind = 'screen' | 'window'
 export interface Source {
+  frame?: Frame
   id: string
   name: string
   kind: SourceKind
@@ -91,6 +93,7 @@ export interface StudioBridge extends Omit<CaptureBridge, keyof AppAudioBridge>,
   importVideo(address?: string): Promise<Clip | null>
   cancelImport(): Promise<void>
   onImport(fn: (state: ImportProgress) => void): () => void
+  selectFrame(id: string): Promise<Frame | null>
   sources(kind: SourceKind): Promise<Source[]>
   list(): Promise<Clip[]>
   rename(id: string, title: string): Promise<Clip>

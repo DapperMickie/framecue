@@ -107,7 +107,7 @@ function button(page: Page, name: string) {
 
 async function setup(page: Page) {
   await button(page, 'Choose screen or window').click()
-  await button(page, 'Windows').click()
+  await button(page, 'Window(s)').click()
   await button(page, 'Framecue Test Pattern').click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.evaluate(() => navigator.mediaDevices.dispatchEvent(new Event('devicechange')))
