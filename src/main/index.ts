@@ -233,6 +233,8 @@ async function start() {
   )
   await hotkeys.register()
   const background = process.argv.includes('--background') && hotkeys.available && hotkeys.shortcut
+  win.on('show', () => command('shown'))
+  win.on('restore', () => command('shown'))
   win.once('ready-to-show', () => {
     if (!background) win.show()
   })
@@ -267,6 +269,7 @@ async function start() {
   })
 
   const studioInfo = (): StudioInfo => ({
+    visible: win.isVisible(),
     version: app.getVersion(),
     platform: process.platform,
     directory,

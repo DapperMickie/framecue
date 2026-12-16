@@ -14,6 +14,7 @@ export type Config = {
   microphone: boolean
   systemAudio: boolean
   micId: string
+  autoPreview: boolean
   compact: boolean
   mix: AudioMix
 }
@@ -37,6 +38,7 @@ const defaults = (info: StudioInfo): Config => {
       (mix.mode === 'apps' ? mix.apps.length > 0 : info.systemAudio) && saved.systemAudio === true,
     maxHeight: [0, 720, 1080, 1440, 2160].includes(saved.maxHeight ?? -1) ? saved.maxHeight! : 1080,
     fps: [15, 24, 30, 60].includes(saved.fps ?? 0) ? saved.fps! : 30,
+    autoPreview: saved.autoPreview === true,
     compact: typeof saved.compact === 'boolean' ? saved.compact : info.platform === 'win32',
   }
 }
@@ -148,7 +150,7 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
     const next = { ...config, ...change }
     setConfig(next)
     if (nextSource) setSource({ ...nextSource, thumbnail: undefined })
-    if (state.current === 'preview' && !('compact' in change))
+    if (state.current === 'preview' && !('compact' in change) && !('autoPreview' in change))
       void open(false, next, nextSource || source)
   }
 

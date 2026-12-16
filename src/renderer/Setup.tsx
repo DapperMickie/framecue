@@ -272,6 +272,8 @@ export function Settings({
   info,
   compact,
   setCompact,
+  autoPreview,
+  setAutoPreview,
   close,
   update,
   cli = false,
@@ -279,6 +281,8 @@ export function Settings({
   canSwitch,
 }: {
   info: StudioInfo
+  autoPreview: boolean
+  setAutoPreview: (checked: boolean) => void
   compact: boolean
   setCompact: (checked: boolean) => void
   close: () => void
@@ -390,6 +394,17 @@ export function Settings({
               />
             </div>
           )}
+          <div className="setting-row">
+            <div className="grow">
+              <strong>Preview on startup</strong>
+              <small>Show the selected source and use enabled audio inputs when Studio opens.</small>
+            </div>
+            <Toggle
+              label="Preview on startup"
+              checked={autoPreview}
+              onChange={() => setAutoPreview(!autoPreview)}
+            />
+          </div>
           <div className="setting-row">
             <div className="grow">
               <strong>Mini controls when recording</strong>

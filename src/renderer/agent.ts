@@ -116,7 +116,13 @@ export class AgentSessions {
       }
     }
     if (command.action === 'start') {
-      if (blocked || rec.phase !== 'idle' || rec.live || document.querySelector('[role=dialog]'))
+      const releasePreview = rec.config.autoPreview && rec.phase === 'preview'
+      if (
+        blocked ||
+        (rec.phase !== 'idle' && !releasePreview) ||
+        rec.live ||
+        document.querySelector('[role=dialog]')
+      )
         throw new Error('Close dialogs, preview and live delivery first.')
       this.queued++
       this.changed()
@@ -141,6 +147,7 @@ export class AgentSessions {
         const ended = () => {
           if (this.takes.has(key)) void this.stop(key).catch(() => {})
         }
+        if (releasePreview) await rec.closePreview()
         const engine = new CaptureEngine(
           { ...api, begin: (meta) => api.beginAgent(meta) },
           {

@@ -103,7 +103,7 @@ export class WindowControls {
           x: workArea.x + workArea.width - 448,
           y: workArea.y + 20,
           width: 428,
-          height: scenes ? 118 : 68,
+          height: scenes ? 172 : 98,
         })
         win.setResizable(false)
         win.setAlwaysOnTop(true, 'floating')

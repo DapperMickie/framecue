@@ -63,6 +63,37 @@ function Framecue({ initial }: { initial: StudioInfo }) {
         (error) => setAgentError(messageOf(error)),
       ),
   )
+  const [visible, setVisible] = useState(initial.visible)
+  useEffect(() => {
+    if (!initial.visible) void window.studio.info().then((current) => setVisible(current.visible))
+  }, [])
+  const autoPreview = recorder.config.autoPreview
+  useEffect(() => {
+    if (
+      (info.usePortal && recorder.source.id === 'primary' && !recorder.advanced) ||
+      !visible ||
+      !autoPreview ||
+      view !== 'studio' ||
+      recorder.voiceOnly ||
+      sessions.busy ||
+      recorder.phase !== 'idle' ||
+      (recorder.advanced && !recorder.configured)
+    )
+      return
+    void recorder.open(false)
+    // Only entering Studio or choosing a source should restart a dismissed preview.
+  }, [
+    visible,
+    autoPreview,
+    view,
+    recorder.source.id,
+    recorder.source.frame,
+    recorder.plan.sources,
+    recorder.advanced,
+    recorder.configured,
+    recorder.voiceOnly,
+  ])
+
   const locked = recorder.locked || busy || sessions.busy
   const close = () => show(null)
   const settings = () => show('settings')
@@ -79,6 +110,7 @@ function Framecue({ initial }: { initial: StudioInfo }) {
     setClip(undefined)
     setView('studio')
     recorder.setRelay(undefined)
+    setVisible(false)
     void win('dismiss')
   }
 
@@ -108,6 +140,8 @@ function Framecue({ initial }: { initial: StudioInfo }) {
   }, [])
   useEffect(() =>
     window.studio.onCommand((command) => {
+      if (command === 'shown') return setVisible(true)
+      if (command === 'hide') setVisible(false)
       if (sessions.busy) {
         if (command === 'stop') sessions.stopAll()
         return
@@ -153,7 +187,7 @@ function Framecue({ initial }: { initial: StudioInfo }) {
   }
 
   // After drawing on a window, preserve its canvas and undo history in mini mode.
-  if (recorder.compact && !recorder.drawingStarted) return <Mini rec={recorder} />
+  if (recorder.compact && !recorder.drawingStarted) return <Mini rec={recorder} info={info} />
   if (recorder.quickSaving)
     return (
       <div className="quick-saving">
@@ -163,7 +197,7 @@ function Framecue({ initial }: { initial: StudioInfo }) {
     )
   return (
     <>
-      {recorder.compact && <Mini rec={recorder} />}
+      {recorder.compact && <Mini rec={recorder} info={info} />}
       <div
         hidden={recorder.compact}
         className={['app', mac && 'mac', quick && 'quick'].filter(Boolean).join(' ')}
@@ -333,6 +367,11 @@ function Framecue({ initial }: { initial: StudioInfo }) {
           <Settings
             close={close}
             info={info}
+            autoPreview={autoPreview}
+            setAutoPreview={(enabled) => {
+              recorder.adjust({ autoPreview: enabled })
+              if (!enabled) void recorder.closePreview()
+            }}
             compact={recorder.config.compact}
             setCompact={(compact) => recorder.adjust({ compact })}
             cli={modal === 'cli-settings'}

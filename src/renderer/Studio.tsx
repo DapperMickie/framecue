@@ -376,7 +376,15 @@ function Timer({ rec }: { rec: Recorder }) {
   )
 }
 
-export function Mini({ rec }: { rec: Recorder }) {
+export function Mini({ rec, info }: { rec: Recorder; info: StudioInfo }) {
+  const stop = rec.voiceOnly ? info.voiceShortcut : info.shortcut
+  const draw = !rec.voiceOnly && rec.preview?.drawing && rec.drawingKey
+  const mac = info.platform === 'darwin'
+  const sceneKeys = rec.sceneKeys
+    .map((key) => key.split('+').at(-1))
+    .join(' / ')
+    .replace('PageUp', 'PgUp')
+    .replace('PageDown', 'PgDn')
   const mic = rec.preview?.microphone
   return (
     <main className="mini-studio">
@@ -429,7 +437,29 @@ export function Mini({ rec }: { rec: Recorder }) {
           <CornersOutIcon />
         </button>
       </div>
-      {!rec.voiceOnly && rec.advanced && rec.configured && <SceneStrip rec={rec} mini />}
+      <div className="mini-shortcuts">
+        {stop && (
+          <div>
+            Stop <Shortcut shortcut={stop} mac={mac} />
+          </div>
+        )}
+        {draw && (
+          <div>
+            Draw <Shortcut shortcut={draw} mac={mac} />
+          </div>
+        )}
+        {!stop && !draw && <span>No active shortcuts</span>}
+      </div>
+      {!rec.voiceOnly && rec.advanced && rec.configured && (
+        <>
+          <SceneStrip rec={rec} mini />
+          {sceneKeys && (
+            <div className="mini-scenes">
+              Scenes · {shortcutParts('Control+Shift', mac).join(' + ')} + {sceneKeys}
+            </div>
+          )}
+        </>
+      )}
     </main>
   )
 }

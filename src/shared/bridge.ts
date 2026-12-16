@@ -51,6 +51,7 @@ export type Network = { name: string; address: string }
 export type ImportProgress =
   { stage: 'waiting'; qr: string } | { stage: 'uploading' | 'converting'; percent: number }
 export interface StudioInfo {
+  visible: boolean
   version: string
   platform: string
   directory: string
@@ -76,7 +77,7 @@ export type WindowCommand =
   'minimize' | 'maximize' | 'close' | 'compact' | 'restore' | 'handoff' | 'dismiss' | 'focus'
 export type SceneCommand = 'next' | 'previous' | number
 export type RecorderCommand =
-  'toggle' | 'voice' | 'stop' | 'pause' | 'hide' | 'draw' | { scene: SceneCommand }
+  'toggle' | 'voice' | 'stop' | 'pause' | 'shown' | 'hide' | 'draw' | { scene: SceneCommand }
 
 export interface StudioBridge extends Omit<CaptureBridge, keyof AppAudioBridge>, AppAudioBridge {
   info(): Promise<StudioInfo>

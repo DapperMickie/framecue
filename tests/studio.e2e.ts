@@ -176,6 +176,8 @@ test('two buttons produce a seekable walkthrough, copy and send to both thread t
   await setup(page)
   await record(page)
   await expect(button(page, 'Expand studio')).toBeVisible()
+  await expect(page.locator('.mini-shortcuts')).toContainText('Stop')
+  await expect(page.locator('.mini-shortcuts')).toContainText('Draw')
   await capture(page, 'mini')
   await button(page, 'Pause recording').click()
   await button(page, 'Resume recording').click()
@@ -1595,3 +1597,34 @@ base(
     }
   },
 )
+test('automatic preview survives restart and respects a manual close', async ({ studio }) => {
+  const { page } = studio
+  await setup(page)
+  await page.getByRole('switch', { name: 'Microphone', exact: true }).click()
+  await button(page, 'Settings').click()
+  const toggle = page.getByRole('switch', { name: 'Preview on startup' })
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await expect(page.getByText('Preview on startup', { exact: true })).toBeInViewport()
+  await capture(page, 'preview-setting')
+  await button(page, 'Close dialog').click()
+  await expect(button(page, 'Close preview')).toBeVisible()
+  await button(page, 'Close preview').click()
+  await expect(button(page, 'Preview source')).toBeVisible()
+  await page.reload()
+  await expect(button(page, 'Close preview')).toBeVisible()
+  await page
+    .locator('video.stream')
+    .evaluate(
+      (video: HTMLVideoElement) =>
+        new Promise<void>((resolve) => video.requestVideoFrameCallback(() => resolve())),
+    )
+  await capture(page, 'auto-preview')
+  await button(page, 'Settings').click()
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await button(page, 'Close dialog').click()
+  await page.reload()
+  await expect(button(page, 'Preview source')).toBeVisible()
+})

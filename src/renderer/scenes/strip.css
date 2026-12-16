@@ -109,6 +109,36 @@
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
 }
+.mini-shortcuts,
+.mini-shortcuts > div,
+.mini-scenes {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dim);
+  font-size: 12px;
+  gap: 8px;
+  -webkit-app-region: drag;
+}
+.mini-shortcuts {
+  height: 36px;
+  gap: 30px;
+  border-top: 1px solid #ffffff12;
+  background: #10151e;
+}
+.mini-shortcuts .keys {
+  gap: 3px;
+}
+.mini-shortcuts kbd {
+  min-width: 22px;
+  padding: 2px 6px;
+  font-size: 11px;
+  border-radius: 5px;
+}
+.mini-scenes {
+  height: 24px;
+  font-size: 11px;
+}
 .mini-studio .scene-strip {
   padding: 0 6px;
   gap: 2px;
