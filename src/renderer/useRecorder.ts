@@ -300,11 +300,15 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
     setCompact(mini && ['recording', 'paused'].includes(state.current))
   }
 
-  async function toggleDrawing() {
-    if (state.current !== 'recording' || !preview?.drawing) return
+  const [quickSelect, setQuickSelect] = useState(false)
+  async function toggleDrawing(quick = false) {
+    if (state.current !== 'recording' || (!voiceOnly && !preview?.drawing)) return
     const request = generation.current
     try {
-      if (preview.drawing === 'display') return await api.toggleOverlay()
+      if (voiceOnly) return await api.screenshot(Math.round(engine.elapsed))
+      if (preview?.drawing === 'display') return await api.toggleOverlay(quick)
+      if (quick && drawing) return
+      setQuickSelect(quick)
       if (!drawing) {
         if (compact) await minimize(false)
         if (request !== generation.current || state.current !== 'recording') return
@@ -414,9 +418,14 @@ export function useRecorder(info: StudioInfo, onSaved: (clip: Clip, quick: boole
     relay,
     compact,
     drawing,
+    quickSelect,
     drawingKey,
     drawingStarted,
     toggleDrawing,
+    highlight: (item: import('../shared/selection').SelectionInfo) => {
+      if (state.current === 'recording')
+        void api.highlight({ ...item, ms: engine.elapsed }).catch((e) => setWarning(messageOf(e)))
+    },
     updateInk: engine.updateInk,
     meter,
     mixer,

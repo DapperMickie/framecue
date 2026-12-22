@@ -87,3 +87,34 @@
     display: none;
   }
 }
+.voice-stage .draw-button {
+  background: #202b40;
+  border: 1px solid #53688b;
+  padding: 8px 12px;
+  border-radius: 9px;
+  color: #d3e4ff;
+  order: 1;
+}
+.voice-shot {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.shot-markers {
+  position: absolute;
+  inset: -23px 7px auto;
+  height: 15px;
+}
+.shot-markers button {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  transform: translateX(-50%);
+  background: #88b9ff;
+  border: 2px solid #142643;
+  border-radius: 4px;
+}
+.shot-markers button:is(:hover, [aria-pressed='true']) {
+  background: white;
+}

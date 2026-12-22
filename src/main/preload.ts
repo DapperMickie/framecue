@@ -13,7 +13,9 @@ function listen<T>(name: string, callback: (data: T) => void) {
 // Each capability is explicit. Never expose ipcRenderer, shell, or filesystem primitives.
 const bridge: StudioBridge = {
   info: () => invoke('info'),
-  toggleOverlay: () => invoke('toggleOverlay'),
+  screenshot: (ms) => invoke('screenshot', ms),
+  highlight: (item) => invoke('highlight', item),
+  toggleOverlay: (quick) => invoke('toggleOverlay', quick),
   shortcut: (key) => invoke('shortcut', key),
   voiceShortcut: (key) => invoke('voiceShortcut', key),
   keepRunning: (keep) => invoke('keepRunning', keep),

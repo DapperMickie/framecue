@@ -1,3 +1,4 @@
+import { cleanEvent, type EventInfo, type SelectionInfo } from '../shared/selection'
 import { randomUUID } from 'node:crypto'
 import { mkdir, open, readdir, realpath, rename, writeFile, type FileHandle } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -154,6 +155,14 @@ export class RecordingLibrary {
     }
     return {
       ...clipMeta(value),
+      ...(Array.isArray(value.selections) && {
+        selections: value.selections.slice(0, 256).map(cleanEvent).filter(Boolean),
+      }),
+      ...(value.voiceOnly &&
+        Array.isArray(value.screenshots) &&
+        value.screenshots.every((ms: number) => Number.isSafeInteger(ms) && ms >= 0) && {
+          screenshots: value.screenshots,
+        }),
       id,
       createdAt: value.createdAt,
       durationMs: value.durationMs,
@@ -252,6 +261,47 @@ export class RecordingLibrary {
     return writer
   }
 
+  screenshotPath(id: string, index: number) {
+    validateId(id)
+    return join(this.directory, `Framecue-${id}-shot-${index}.png`)
+  }
+
+  highlight(id: string, item: EventInfo) {
+    const { record } = this.current(id)
+    const event = cleanEvent(item)
+    if (event && (record.selections?.length ?? 0) < 256) (record.selections ??= []).push(event)
+  }
+  async addScreenshot(id: string, ms: number, bytes: Uint8Array, notes: SelectionInfo[] = []) {
+    const { record } = this.current(id)
+    const times = record.screenshots ?? []
+    if (
+      !record.voiceOnly ||
+      !Number.isSafeInteger(ms) ||
+      ms < 0 ||
+      times.length >= 1000 ||
+      !(bytes instanceof Uint8Array) ||
+      bytes.length > MAX_UPLOAD_BYTES ||
+      !Buffer.from(bytes.subarray(0, 8)).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+    )
+      throw new Error('Invalid screenshot or screenshot limit reached.')
+    await this.checkDirectories()
+    const path = this.screenshotPath(id, times.length)
+    await writeFile(path, bytes, { flag: 'wx', mode: 0o600 })
+    try {
+      const screenshots = [...times, ms]
+      const selections = [
+        ...(record.selections ?? []),
+        ...notes.map((n) => cleanEvent({ ...n, ms })).filter((n): n is EventInfo => !!n),
+      ].slice(0, 256)
+      await this.save({ ...record, screenshots, ...(selections.length && { selections }) })
+      if (selections.length) record.selections = selections
+      record.screenshots = screenshots
+    } catch (error) {
+      await discardFile(path)
+      throw error
+    }
+  }
+
   async append(id: string, sequence: number, bytes: Uint8Array): Promise<void> {
     const writer = this.current(id)
     if (sequence !== writer.sequence) throw new Error('Out-of-order recording data.')
@@ -319,6 +369,8 @@ export class RecordingLibrary {
     const source = await inspect(raw)
     if (!source?.isFile() || (await inspect(media))) throw new Error('Unexpected recording file.')
     if (source.size < EBML_HEADER.length) {
+      for (const index of record.screenshots?.keys() ?? [])
+        await discardFile(this.screenshotPath(record.id, index))
       await discardFile(raw)
       await discardFile(meta)
       return undefined
@@ -419,6 +471,8 @@ export class RecordingLibrary {
       const { meta, raw, indexed, parts, uploads } = this.paths(id)
       await discardParts(parts)
       await discardParts(uploads)
+      for (const index of clip.screenshots?.keys() ?? [])
+        await discardFile(this.screenshotPath(id, index))
       for (const path of [raw, indexed, meta + '.tmp', clip.path, meta]) await discardFile(path)
     })
   }

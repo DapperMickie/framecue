@@ -252,3 +252,20 @@
     transform: none;
   }
 }
+.smart-picker {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+  overscroll-behavior: contain;
+}
+.ink-toolbar select,
+.ink-toolbar input {
+  background: #121927;
+  color: #edf4ff;
+  border: 1px solid #536280;
+  border-radius: 7px;
+  padding: 5px;
+  font: inherit;
+  max-width: 120px;
+}

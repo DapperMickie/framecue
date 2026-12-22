@@ -28,6 +28,10 @@ export class CaptureEngine {
   private interrupted = false
   private ink?: ReturnType<typeof inkVideo>
 
+  get elapsed() {
+    return this.recording?.elapsed ?? 0
+  }
+
   updateInk = (canvas: HTMLCanvasElement | null) => this.ink?.update(canvas)
 
   switchScene(index: number, transition: Transition) {

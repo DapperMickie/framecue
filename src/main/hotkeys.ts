@@ -21,13 +21,14 @@ export class Hotkeys {
   private recorded = false
   private stay = false
   private lastPress = 0
+  private quick = ''
   private drawKey = ''
   private sceneKeys: string[] = []
 
   constructor(
     private readonly win: BrowserWindow,
     private readonly toggle: () => void,
-    private readonly draw: () => void,
+    private readonly draw: (quick?: boolean) => void,
     private readonly switchScene: (scene: SceneCommand) => void,
     private readonly voice: () => void,
   ) {}
@@ -130,13 +131,13 @@ export class Hotkeys {
         ...(!this.recorded
           ? [{ label: 'Record voice note' + labelKey(this.voiceKey), click: this.voice }]
           : []),
-        ...(this.recorded && !this.speaking
+        ...(this.recorded
           ? [
               {
                 label:
-                  'Draw on recording' +
+                  (this.speaking ? 'Add screenshot' : 'Draw on recording') +
                   (this.drawKey ? '  ·  ' + shortcutParts(this.drawKey, mac).join(mac ? '' : '+') : ''),
-                click: this.draw,
+                click: () => this.draw(),
               },
             ]
           : []),
@@ -166,9 +167,17 @@ export class Hotkeys {
       bind('PageDown', 'next')
       for (let i = 0; i < Math.min(9, count); i++) bind(String(i + 1), i)
     }
+    if (this.quick) globalShortcut.unregister(this.quick)
+    this.quick = ''
+    const quick = 'Control+Shift+F7'
+    if (active && !voiceOnly && ![this.key, this.voiceKey].includes(quick)) {
+      try {
+        if (globalShortcut.register(quick, () => this.draw(true))) this.quick = quick
+      } catch {}
+    }
     if (this.drawKey) globalShortcut.unregister(this.drawKey)
     this.drawKey = ''
-    if (active && !voiceOnly) {
+    if (active) {
       const key = drawingShortcut(this.key, this.voiceKey)
       try {
         let last = 0

@@ -9,7 +9,9 @@ import {
   shell,
   type BrowserWindow,
 } from 'electron'
-import { writeFile, rm } from 'node:fs/promises'
+import { Screenshot } from './screenshot'
+import { inspect } from './library/webm'
+import { readFile, writeFile, rm } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -227,7 +229,7 @@ async function start() {
   const hotkeys = new Hotkeys(
     win,
     () => command('toggle'),
-    () => command('draw'),
+    (quick) => command(quick ? 'smart' : 'draw'),
     (scene) => command({ scene }),
     () => command('voice'),
   )
@@ -261,7 +263,17 @@ async function start() {
       const url = new URL(request.url)
       if (url.hostname !== 'clip' || !['GET', 'HEAD'].includes(request.method))
         return new Response(null, { status: 403 })
-      const { path, voiceOnly } = await library.get(url.pathname.slice(1))
+      const { path, voiceOnly, screenshots, id } = await library.get(url.pathname.slice(1))
+      if (url.searchParams.has('shot')) {
+        const index = Number(url.searchParams.get('shot'))
+        if (!Number.isSafeInteger(index) || screenshots?.[index] === undefined)
+          return new Response(null, { status: 404 })
+        const png = library.screenshotPath(id, index)
+        if (!(await inspect(png))?.isFile()) return new Response(null, { status: 404 })
+        return new Response(new Uint8Array(await readFile(png)), {
+          headers: { 'Content-Type': 'image/png' },
+        })
+      }
       return await videoResponse(request, path, voiceOnly)
     } catch {
       return new Response(null, { status: 404 })
@@ -319,10 +331,28 @@ async function start() {
   handle('answerAgent', async (id, result, error) => {
     pending.get(id)?.(result, error)
   })
-  handle('toggleOverlay', async () => {
+  const screenshot = new Screenshot(win)
+  let savingShot: Promise<void> | undefined
+  let voiceActive = false
+  handle('highlight', async (item) => {
+    if (active && !voiceActive && !finalizing) library.highlight(active, item)
+  })
+  handle('screenshot', async (ms) => {
+    if (!active || !voiceActive || finalizing || savingShot) return
+    const id = active
+    const shot = await screenshot.take()
+    if (!shot || active !== id || finalizing) return
+    try {
+      savingShot = library.addScreenshot(id, ms, shot.bytes, shot.notes)
+      await savingShot
+    } finally {
+      savingShot = undefined
+    }
+  })
+  handle('toggleOverlay', async (quick) => {
     if (!active || finalizing || picker.drawingDisplay === undefined)
       throw new Error('Choose a display and start a recording first.')
-    await overlay.toggle(picker.drawingDisplay)
+    await overlay.toggle(picker.drawingDisplay, quick)
   })
   handle('shortcut', (key) => hotkeys.rebind(key))
   handle('voiceShortcut', (key) => hotkeys.rebind(key, true))
@@ -408,6 +438,7 @@ async function start() {
     if (meta.voiceOnly && config) throw new Error('Voice notes cannot use live delivery.')
     const id = await library.begin(meta)
     active = id
+    voiceActive = !!meta.voiceOnly
     usingScenes = !!sceneCount
     hotkeys.recording(true, sceneCount, meta.voiceOnly)
     blocker = powerSaveBlocker.start('prevent-app-suspension')
@@ -467,6 +498,8 @@ async function start() {
     }
     if (active !== id || finalizing) throw new Error('No matching recording.')
     finalizing = true
+    screenshot.cancel()
+    await savingShot?.catch(() => undefined)
     overlay.close()
     try {
       const [clip] = await Promise.all([library.finish(id, duration), relay?.finish()])
@@ -490,6 +523,8 @@ async function start() {
     }
     if (active !== id || finalizing) return
     finalizing = true
+    screenshot.cancel()
+    await savingShot?.catch(() => undefined)
     relay?.stop()
     try {
       await library.abort(id)
@@ -580,8 +615,13 @@ async function start() {
       const clip = await library.get(id)
       const upload = target?.environmentId !== undefined
       const parts = await library.deliveryParts(id, upload)
-      const prompt = recordingPrompt(clip, parts, note, upload)
-      if (target) return await destinations.send(target, prompt, undefined, parts, clip.voiceOnly)
+      const shots = clip.screenshots?.map((_, i) => library.screenshotPath(id, i)) ?? []
+      for (const path of shots)
+        if (!(await inspect(path))?.isFile())
+          throw new Error('A screenshot is missing from the recording folder.')
+      const prompt = recordingPrompt(clip, parts, note, upload, shots)
+      if (target)
+        return await destinations.send(target, prompt, undefined, [...parts, ...shots], clip.voiceOnly)
       await clipboard.writeText(prompt)
       return parts.length
     } finally {

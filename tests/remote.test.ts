@@ -337,3 +337,20 @@ test('ambiguous delivery never retries, races a claim with cleanup or trusts a m
   assert.equal(argsFor('t3_thread_send_attachments').length, 1)
   assert.deepEqual(argsFor('t3_attachment_discard'), [])
 })
+
+test('voice screenshots travel with audio as PNG attachments', async (t) => {
+  const { client, dir, files, requests, argsFor } = await fixture(t)
+  const name = 'Framecue-c4ffe063-95ad-432f-b04b-65927fb99594-shot-0.png'
+  const path = join(dir, name)
+  const bytes = Buffer.from('89504e470d0a1a0a', 'hex')
+  await writeFile(path, bytes)
+  await client.send(existing, 'Voice note with a screenshot', [files[0], path], undefined, true)
+  assert.equal(requests[1].request.headers.get('content-type'), 'image/png')
+  assert.deepEqual(requests[1].data, bytes)
+  const item = { type: 'file', name, sizeBytes: bytes.length, mimeType: 'image/png' }
+  assert.deepEqual(argsFor('t3_attachment_prepare_upload')[1], { upload: item })
+  assert.deepEqual((argsFor('t3_thread_send_attachments')[0].attachments as unknown[])[1], {
+    ...item,
+    id: 'pending-2',
+  })
+})

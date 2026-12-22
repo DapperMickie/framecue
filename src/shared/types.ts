@@ -14,6 +14,8 @@ export interface ClipMeta {
 }
 
 export interface Clip extends ClipMeta {
+  selections?: import('./selection').EventInfo[]
+  screenshots?: number[]
   id: string
   path: string
   createdAt: string

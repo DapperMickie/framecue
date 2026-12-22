@@ -1,3 +1,6 @@
+import { SmartPicker } from './SmartPicker'
+import { effects, type Effect } from './smart'
+import type { Target, SelectionInfo } from '../../shared/selection'
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 import { ArrowUUpLeftIcon } from '@phosphor-icons/react/ArrowUUpLeft'
 import { ArrowUUpRightIcon } from '@phosphor-icons/react/ArrowUUpRight'
@@ -37,8 +40,15 @@ const colors = { Red: '#ff405f', Yellow: '#ffda38', Cyan: '#33e4ff', White: '#ff
 const weights = { Thin: 2.5, Medium: 5, Thick: 10 }
 
 interface InkProps {
+  quick?: boolean
+  source?: () => HTMLImageElement | HTMLVideoElement | null
+  targets?: Target[]
+  initial?: SelectionInfo
+  onSelection?: (t: SelectionInfo) => void
+  onSelections?: (t: SelectionInfo[]) => void
   active: boolean
   onDone: () => void
+  onCancel?: () => void
   onChange?: (canvas: HTMLCanvasElement | null) => void
   onStop?: () => void
 }
@@ -122,10 +132,109 @@ function Palette({ children, hidden }: { children: ReactNode; hidden: boolean })
   )
 }
 
-export function InkSurface({ active, onDone, onChange, onStop }: InkProps) {
+export function InkSurface({
+  active,
+  quick,
+  onDone,
+  onChange,
+  onStop,
+  onCancel,
+  source,
+  targets,
+  initial,
+  onSelection,
+  onSelections,
+}: InkProps) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const changed = useRef(onChange)
-  const [history] = useState(() => new InkHistory())
+  const [history] = useState(() => {
+    const h = new InkHistory()
+    if (initial)
+      h.add({ tool: 'rectangle', points: [], color: colors.Red, weight: 5, selection: initial })
+    return h
+  })
+  const [smart, setSmart] = useState(false)
+  const [held, setHeld] = useState(false)
+  const [effect, setEffect] = useState<Effect>('Box')
+  const [caption, setCaption] = useState('')
+  const hover = useRef<Stroke | null>(null)
+  const smartActive = active && (smart || held || quick)
+  useEffect(() => {
+    if (!quick || !active) return
+    let ended = false
+    const finish = () => {
+      if (!ended) {
+        ended = true
+        onDone()
+      }
+    }
+    const release = (e: KeyboardEvent) => {
+      if (e.key === 'F7' || e.key === 'Control' || e.key === 'Shift') finish()
+    }
+    const check = (e: MouseEvent) => {
+      if (!e.ctrlKey && !e.shiftKey) finish()
+    }
+    window.addEventListener('mousemove', check)
+    window.addEventListener('keyup', release)
+    return () => {
+      window.removeEventListener('keyup', release)
+      window.removeEventListener('mousemove', check)
+    }
+  }, [quick, active, onDone])
+  useLayoutEffect(() => {
+    if (!smartActive && hover.current) preview()
+  }, [smartActive])
+  function preview(t?: Target) {
+    hover.current = t
+      ? {
+          tool: 'rectangle',
+          points: [],
+          color: '#58b0ff',
+          weight: 4,
+          selection: { ...t, effect: 'Box' },
+        }
+      : null
+    if (canvas.current) render()
+  }
+  function pin(t: Target, _shift: boolean, photo?: HTMLCanvasElement) {
+    const selection = { ...t, effect: quick ? 'Box' : effect }
+    if (effect === 'Label' && caption.trim()) selection.name = caption.trim()
+    const number =
+      history.marks.filter((m) => m.tool !== 'text' && m.selection?.effect === 'Number').length + 1
+    history.add({
+      tool: 'rectangle',
+      points: [],
+      weight,
+      color,
+      selection,
+      photo: effect === 'Blur' || effect === 'Zoom' ? photo : undefined,
+      caption:
+        effect === 'Number'
+          ? String(number)
+          : effect === 'Label'
+            ? caption.trim() || t.name || t.role || 'Label'
+            : undefined,
+    })
+    onSelection?.(selection)
+    refresh()
+  }
+  useEffect(() => {
+    if (!active) {
+      setHeld(false)
+      setSmart(false)
+      return
+    }
+    const release = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() === 's') setHeld(false)
+    }
+    const blur = () => setHeld(false)
+    window.addEventListener('keyup', release)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keyup', release)
+      window.removeEventListener('blur', blur)
+    }
+  }, [active])
   const [tool, select] = useState<Tool>('pen')
   const [color, setColor] = useState(colors.Red)
   const [weight, setWeight] = useState(weights.Medium)
@@ -151,6 +260,7 @@ export function InkSurface({ active, onDone, onChange, onStop }: InkProps) {
     const ctx = target.getContext('2d')!
     ctx.clearRect(0, 0, target.width, target.height)
     if (history.marks.length) ctx.drawImage(base, 0, 0)
+    if (hover.current) paint(ctx, hover.current)
     if (draft.current) paint(ctx, draft.current.mark)
     if (label.current && editor.current) {
       // The canvas owns the visible text. A transparent native editor supplies
@@ -166,7 +276,9 @@ export function InkSurface({ active, onDone, onChange, onStop }: InkProps) {
         caretColor: label.current.color,
       })
     }
-    changed.current?.(draft.current || label.current?.text || history.marks.length ? target : null)
+    changed.current?.(
+      hover.current || draft.current || label.current?.text || history.marks.length ? target : null,
+    )
   }
 
   function refresh() {
@@ -181,6 +293,7 @@ export function InkSurface({ active, onDone, onChange, onStop }: InkProps) {
       for (const mark of history.marks) paint(ctx, mark)
     }
     render()
+    onSelections?.(history.marks.flatMap((m) => (m.tool !== 'text' && m.selection ? [m.selection] : [])))
     updateButtons((n) => n + 1)
   }
 
@@ -267,15 +380,19 @@ export function InkSurface({ active, onDone, onChange, onStop }: InkProps) {
         if (key === 'z') edit(e.shiftKey ? 'redo' : 'undo')
         else if (key === 'y') edit('redo')
         else return
+      } else if (key === 's' && !draft.current) {
+        setHeld(true)
       } else if (key === 'escape') {
         if (draft.current) cancel()
-        else onDone()
+        else (onCancel ?? onDone)()
       } else if (key === 'h') {
         if (!e.repeat) setHidden((current) => !current)
       } else if (key === 'c') {
         if (!e.repeat) edit('clear')
-      } else if (chosen) select(chosen[0])
-      else return
+      } else if (chosen) {
+        setSmart(false)
+        select(chosen[0])
+      } else return
       e.preventDefault()
       e.stopPropagation()
     }
@@ -353,6 +470,14 @@ export function InkSurface({ active, onDone, onChange, onStop }: InkProps) {
           if (draft.current?.id === e.pointerId) cancel()
         }}
       />
+      {smartActive && (
+        <SmartPicker
+          source={source ?? (() => document.querySelector<HTMLVideoElement>('video.stream'))}
+          targets={targets}
+          onPreview={preview}
+          onPick={pin}
+        />
+      )}
       {typing && (
         <textarea
           ref={editor}
@@ -378,15 +503,46 @@ export function InkSurface({ active, onDone, onChange, onStop }: InkProps) {
         />
       )}
       {active && (
-        <Palette hidden={hidden || (!!onStop && drawing)}>
+        <Palette hidden={!!quick || hidden || (!!onStop && drawing)}>
           <div className="ink-group">
+            <Action
+              name="Smart Select"
+              pressed={smartActive}
+              hint="Hold S to preview · Scroll for size · Click to pin or drag manually"
+              run={() => setSmart(!smart)}
+            >
+              Smart <kbd>S</kbd>
+            </Action>
+            {smartActive && (
+              <select
+                aria-label="Highlight style"
+                value={effect}
+                onChange={(e) => setEffect(e.target.value as Effect)}
+              >
+                {effects.map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            )}
+            {smartActive && effect === 'Label' && (
+              <input
+                aria-label="Highlight label"
+                placeholder="Label"
+                maxLength={60}
+                value={caption}
+                onChange={(e) => setCaption(e.target.value)}
+              />
+            )}
             {tools.map(([id, name, key, Icon, help]) => (
               <Action
                 key={id}
                 name={name}
                 hint={`${name} (${key})${help}`}
-                pressed={tool === id}
-                run={() => select(id)}
+                pressed={!smartActive && tool === id}
+                run={() => {
+                  setSmart(false)
+                  select(id)
+                }}
               >
                 <Icon size={19} weight={tool === id ? 'bold' : 'regular'} />
               </Action>
@@ -456,14 +612,19 @@ export function InkSurface({ active, onDone, onChange, onStop }: InkProps) {
               <kbd>H</kbd>
             </Action>
             <Action
-              name="Done"
+              name={onCancel ? 'Save screenshot' : 'Done'}
               variant="ink-done"
-              hint="Keep drawings and return to your app (Esc)"
+              hint={onCancel ? 'Save screenshot' : 'Keep drawings and return to your app (Esc)'}
               run={onDone}
             >
               <CheckIcon size={15} weight="bold" />
-              Done
+              {onCancel ? 'Save' : 'Done'}
             </Action>
+            {onCancel && (
+              <Action name="Cancel screenshot" hint="Cancel screenshot (Esc)" run={onCancel}>
+                Cancel
+              </Action>
+            )}
             {onStop && (
               <Action name="Stop recording" variant="ink-stop" run={onStop}>
                 <SquareIcon size={12} weight="fill" />

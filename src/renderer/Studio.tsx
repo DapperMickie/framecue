@@ -56,21 +56,24 @@ function Stream({ stream, onResize }: { stream: MediaStream; onResize: (ratio: n
 
 function DrawButton({ rec, mini = false }: { rec: Recorder; mini?: boolean }) {
   const key = rec.drawingKey && shortcutParts(rec.drawingKey, false).join('+')
-  const label =
-    rec.preview?.drawing === 'display' ? 'Draw on the recorded display' : 'Draw on the live preview'
+  const label = rec.voiceOnly
+    ? 'Select an area and draw on a screenshot'
+    : rec.preview?.drawing === 'display'
+      ? 'Draw on the recorded display'
+      : 'Draw on the live preview'
   return (
     <button
       className={mini ? 'icon draw-button' : 'keys-wrap draw-button'}
-      disabled={rec.phase !== 'recording' || !rec.preview?.drawing}
+      disabled={rec.phase !== 'recording' || (!rec.voiceOnly && !rec.preview?.drawing)}
       title={rec.phase === 'paused' ? 'Resume recording to draw' : label + (key ? ' (' + key + ')' : '')}
-      aria-label="Draw on recording"
+      aria-label={rec.voiceOnly ? 'Add screenshot' : 'Draw on recording'}
       aria-pressed={rec.drawing}
       onClick={() => void rec.toggleDrawing()}
     >
       <PencilSimpleIcon size={18} />
       {!mini && (
         <>
-          {rec.drawing ? 'Done' : 'Draw'}
+          {rec.voiceOnly ? 'Screenshot' : rec.drawing ? 'Done' : 'Draw'}
           {rec.drawingKey && <Shortcut shortcut={rec.drawingKey} mac={false} />}
         </>
       )}
@@ -116,6 +119,7 @@ function VoiceStage({ rec }: { rec: Recorder }) {
   if (phase === 'paused') return null
   return (
     <div className="voice-stage">
+      {phase === 'recording' && <DrawButton rec={rec} />}
       {listening ? (
         <canvas ref={view} width={1188} height={180} aria-label="Microphone levels" />
       ) : (
@@ -244,7 +248,7 @@ function VideoSettings({ rec, select }: { rec: Recorder; select: () => void }) {
           <MicrophoneIcon />
           Voice recording
         </h3>
-        <p className="voice-copy">Only your microphone is recorded. Screen and system audio are off.</p>
+        <p className="voice-copy">Record your microphone. Add screenshots while recording.</p>
         <button className="secondary" disabled={locked} onClick={() => void rec.changeVoiceOnly(false)}>
           <VideoCameraIcon /> Switch to video
         </button>
@@ -378,7 +382,7 @@ function Timer({ rec }: { rec: Recorder }) {
 
 export function Mini({ rec, info }: { rec: Recorder; info: StudioInfo }) {
   const stop = rec.voiceOnly ? info.voiceShortcut : info.shortcut
-  const draw = !rec.voiceOnly && rec.preview?.drawing && rec.drawingKey
+  const draw = (rec.voiceOnly || rec.preview?.drawing) && rec.drawingKey
   const mac = info.platform === 'darwin'
   const sceneKeys = rec.sceneKeys
     .map((key) => key.split('+').at(-1))
@@ -407,9 +411,12 @@ export function Mini({ rec, info }: { rec: Recorder; info: StudioInfo }) {
           )}
         </div>
         {rec.voiceOnly ? (
-          <div ref={rec.meter} className="mini-voice">
-            <Meter name="mic" enabled={!!mic && !rec.muted.microphone} />
-          </div>
+          <>
+            <DrawButton rec={rec} mini />
+            <div ref={rec.meter} className="mini-voice">
+              <Meter name="mic" enabled={!!mic && !rec.muted.microphone} />
+            </div>
+          </>
         ) : (
           <DrawButton rec={rec} mini />
         )}
@@ -445,7 +452,7 @@ export function Mini({ rec, info }: { rec: Recorder; info: StudioInfo }) {
         )}
         {draw && (
           <div>
-            Draw <Shortcut shortcut={draw} mac={mac} />
+            {rec.voiceOnly ? 'Screenshot' : 'Draw'} <Shortcut shortcut={draw} mac={mac} />
           </div>
         )}
         {!stop && !draw && <span>No active shortcuts</span>}
@@ -576,6 +583,8 @@ export function Studio({
             >
               <InkSurface
                 active={rec.drawing}
+                quick={rec.quickSelect}
+                onSelection={rec.highlight}
                 onChange={rec.updateInk}
                 onDone={() => void rec.toggleDrawing()}
               />

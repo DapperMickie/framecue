@@ -37,11 +37,25 @@ Download the [sample walkthrough](https://github.com/DapperMickie/framecue/relea
 
 In **Settings** you can change the shortcut, toggle mini controls and choose whether closing the window keeps the app running in the tray or menu bar. Use **Quit Framecue** there to release the shortcut. Close-to-tray defaults on for Windows and macOS when a tray is available. If you prefer launching directly into the tray, pass `--background` to a packaged executable. Framecue never starts recording on launch.
 
+## Smart Select
+
+During a voice note, press **Ctrl + Shift + F9**. Move over a control to preview its bounds. Click to crop, **Shift-click** to keep some surrounding context with the control outlined, or drag your own area. Scroll down for a larger containing element and up for a smaller one.
+
+In the screenshot editor or video drawing toolbar, choose **Smart**. Choose Box, Arrow, Spotlight, Zoom, Blur, Number or Label, then click to pin. Type your label before clicking. Hold **S** in drawing mode for a temporary outline. Undo, redo and clear work with pinned marks.
+
+During video recording, hold **Ctrl + Shift + F7** for quick highlighting when the shortcut is available. Move over the target and release to dismiss, or click while holding to pin. Press **Esc** if your desktop misses the key release. Display recordings use the recorded monitor. Window, region and scene recordings use the Studio preview.
+
+Selection runs locally. Framecue tries the active window’s accessibility controls on Windows, macOS and Linux X11, then looks for visible edges. The OS may request accessibility permissions. Linux needs Python 3 and AT-SPI for accessible controls. Preview recordings use image detection. If a target is ambiguous, drag instead. Display controls and zoom samples come from when you enter drawing mode. Reopen Draw after the screen changes. Highlights stay at fixed positions. Blur is a visual effect and cannot reliably redact moving information.
+
+The handoff includes timestamps, positions and available control names for up to 256 selections. Video selections describe moments in the recording even after you clear the marks. Screenshot notes reflect saved marks. Review sensitive material before sharing.
+
 ## Send a voice note
 
-In the desktop app, press **Ctrl + Shift + F10** to record only your selected microphone. Press it again to save and choose a T3 thread. The screen, system audio and application audio stay off. **Ctrl + Shift + F8** starts a screen recording. Use the same shortcut you started with to stop.
+In the desktop app, press **Ctrl + Shift + F10** to record only your selected microphone. Press it again to save and choose a T3 thread. System and application audio stay off. Screen capture happens only when you request a screenshot. **Ctrl + Shift + F8** starts a screen recording. Use the same shortcut you started with to stop.
 
 In Studio choose **Voice only → Test microphone** to check your input level. Use **Start recording** for the full review workflow. You can change or disable the voice shortcut in **Settings → General**. If the shortcut is unavailable, choose an unused combination.
+
+During a voice note, press **Ctrl + Shift + F9** (or the displayed drawing shortcut) or click **Screenshot**. Drag across the frozen display under your pointer. Drawing tools open automatically. Add arrows, text or freehand marks, then choose **Save** or **Cancel**. The microphone keeps recording. Each saved crop is a separate PNG beside the audio, timed to the shortcut press. Click a marker in Review to jump to that screenshot. Sending the note includes its timestamped screenshots.
 
 Voice notes are saved as **WebM with Opus audio** in the configured recordings folder. The local T3 CLI receives a prompt with the file path. Linked environments receive an audio attachment. Audio support depends on the selected model and its tools. Voice notes are sent only after recording stops and you confirm a destination. Switching to voice clears any live clip setup.
 
@@ -49,7 +63,7 @@ Voice notes are saved as **WebM with Opus audio** in the configured recordings f
 
 Turn on **Settings → General → Preview on startup** to see the source when you open Studio. Preview uses the enabled audio inputs. It does not save a recording. Close the preview to release those inputs. On Wayland, select a source in the system picker first.
 
-Enable **Mini controls when recording** to see the active Stop and Draw shortcuts below the timer. Scene recordings also show the registered scene keys. Voice notes show the voice shortcut.
+Enable **Mini controls when recording** to see the active Stop and Draw shortcuts below the timer. Scene recordings also show the registered scene keys. Voice notes show the stop and screenshot shortcuts.
 
 ## Record part of a display
 

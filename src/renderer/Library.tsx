@@ -242,6 +242,7 @@ function Player({ clip, fail }: { clip: Clip; fail: (text: string) => void }) {
   const [muted, setMuted] = useState(false)
   const [rate, setRate] = useState(1)
   const audio = clip.microphone || clip.systemAudio
+  const shot = clip.screenshots?.findLastIndex((ms) => ms <= position * 1000 + 0.5) ?? -1
   const fraction = Math.min(1, position / (duration || 1))
   const toggle = () => {
     const video = ref.current
@@ -278,7 +279,14 @@ function Player({ clip, fail }: { clip: Clip; fail: (text: string) => void }) {
   return (
     <div className="player">
       <div className={clip.voiceOnly ? 'player-screen voice-player' : 'player-screen'}>
-        {clip.voiceOnly && (
+        {shot >= 0 && (
+          <img
+            className="voice-shot"
+            alt={`Screenshot ${shot + 1}`}
+            src={videoSource(clip) + '?shot=' + shot}
+          />
+        )}
+        {clip.voiceOnly && shot < 0 && (
           <div className="voice-time" aria-hidden="true">
             <WaveformIcon weight="duotone" />
             {elapsed(position * 1000)}
@@ -324,7 +332,7 @@ function Player({ clip, fail }: { clip: Clip; fail: (text: string) => void }) {
             }
           }}
         >
-          {(!playing || clip.voiceOnly) && (
+          {shot < 0 && (!playing || clip.voiceOnly) && (
             <span>
               {playing ? <PauseIcon size={24} weight="fill" /> : <PlayIcon size={24} weight="fill" />}
             </span>
@@ -332,6 +340,20 @@ function Player({ clip, fail }: { clip: Clip; fail: (text: string) => void }) {
         </button>
       </div>
       <div className="player-controls">
+        {!!clip.screenshots?.length && (
+          <div className="shot-markers">
+            {clip.screenshots.map((ms, i) => (
+              <button
+                key={i}
+                title={`Screenshot ${i + 1} · ${elapsed(ms)}`}
+                aria-label={`Jump to screenshot ${i + 1}`}
+                aria-pressed={i === shot}
+                style={{ left: Math.min(100, ms / (duration * 10)) + '%' }}
+                onClick={() => jump(ms / 1000)}
+              />
+            ))}
+          </div>
+        )}
         <input
           className="scrubber"
           type="range"
@@ -500,7 +522,7 @@ export function Review({
               <CheckIcon size={13} weight="bold" />{' '}
               {clip.voiceOnly ? (
                 <>
-                  <span>Voice only</span> · Saved
+                  <span>{clip.screenshots?.length ? 'Voice + screenshots' : 'Voice only'}</span> · Saved
                 </>
               ) : (
                 'Saved locally'
@@ -602,6 +624,12 @@ export function Review({
                   <MicrophoneIcon /> Voice only
                 </span>
                 <span>Opus · WebM</span>
+                {!!clip.screenshots?.length && (
+                  <span>
+                    {clip.screenshots.length}{' '}
+                    {clip.screenshots.length === 1 ? 'screenshot' : 'screenshots'}
+                  </span>
+                )}
               </>
             ) : (
               <>
@@ -648,7 +676,7 @@ export function Review({
       {deleting && (
         <Modal
           title="Delete this recording?"
-          subtitle="This permanently removes the local recording and any live clips or split files. Chats that use those paths will lose access."
+          subtitle="This permanently removes the local recording, screenshots and any live clips or split files. Chats that use those paths will lose access."
           busy={saving}
           close={() => setDeleting(false)}
         >

@@ -77,11 +77,22 @@ export type WindowCommand =
   'minimize' | 'maximize' | 'close' | 'compact' | 'restore' | 'handoff' | 'dismiss' | 'focus'
 export type SceneCommand = 'next' | 'previous' | number
 export type RecorderCommand =
-  'toggle' | 'voice' | 'stop' | 'pause' | 'shown' | 'hide' | 'draw' | { scene: SceneCommand }
+  | 'toggle'
+  | 'voice'
+  | 'stop'
+  | 'pause'
+  | 'shown'
+  | 'hide'
+  | 'smart'
+  | 'draw'
+  | { scene: SceneCommand }
+  | { selection: import('./selection').SelectionInfo }
 
 export interface StudioBridge extends Omit<CaptureBridge, keyof AppAudioBridge>, AppAudioBridge {
   info(): Promise<StudioInfo>
-  toggleOverlay(): Promise<void>
+  screenshot(ms: number): Promise<void>
+  highlight(item: import('./selection').EventInfo): Promise<void>
+  toggleOverlay(quick?: boolean): Promise<void>
   shortcut(key: string): Promise<string>
   voiceShortcut(key: string): Promise<string>
   keepRunning(keep: boolean): Promise<boolean>

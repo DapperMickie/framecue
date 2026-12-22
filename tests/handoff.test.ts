@@ -143,3 +143,13 @@ test('the playback protocol supports seeks, suffixes, HEAD and range errors', as
   assert.equal(refused.status, 416)
   assert.equal(refused.headers.get('content-range'), 'bytes */10')
 })
+
+test('voice screenshot timestamps refer to local paths or uploaded names', () => {
+  const clip = { durationMs: 5300, voiceOnly: true, screenshots: [1250] } as Clip
+  const shots = ['private/shot.png']
+  const audio = ['private/note.webm']
+  assert.match(recordingPrompt(clip, audio, '', false, shots), /1\.250s · private\/shot.png/)
+  const remote = recordingPrompt(clip, audio, '', true, shots)
+  assert.match(remote, /1\.250s · shot.png/)
+  assert.doesNotMatch(remote, /private|split into/)
+})

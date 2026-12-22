@@ -26,7 +26,7 @@ export async function discardFile(path: string) {
 
 export async function readRecord(path: string) {
   const file = await inspect(path)
-  if (!file?.isFile() || file.size > 32_768) throw new Error('Missing or invalid recording metadata.')
+  if (!file?.isFile() || file.size > 512_000) throw new Error('Missing or invalid recording metadata.')
   return JSON.parse(await readFile(path, 'utf8'))
 }
 

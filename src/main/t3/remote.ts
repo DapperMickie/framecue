@@ -18,9 +18,10 @@ const uncertain = 'Delivery was not confirmed. Check the selected T3 environment
 
 async function recording(path: string, voiceOnly: boolean) {
   const name = basename(path)
+  const screenshot = voiceOnly && /^Framecue-[a-f0-9-]{36}-shot-\d+\.png$/.test(name)
   const file =
     isAbsolute(path) &&
-    /\.webm$/i.test(name) &&
+    (screenshot || /\.webm$/i.test(name)) &&
     name.length <= 255 &&
     !/[\\\p{Cc}]/u.test(name) &&
     (await lstat(path, { bigint: true }).catch(() => undefined))
@@ -31,7 +32,7 @@ async function recording(path: string, voiceOnly: boolean) {
   const item = {
     type: 'file',
     name,
-    mimeType: voiceOnly ? 'audio/webm' : 'video/webm',
+    mimeType: screenshot ? 'image/png' : voiceOnly ? 'audio/webm' : 'video/webm',
     sizeBytes: Number(file.size),
   }
   return { path, file, item }

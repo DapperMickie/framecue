@@ -147,12 +147,13 @@ function Framecue({ initial }: { initial: StudioInfo }) {
         return
       }
       if (typeof command === 'object') {
-        recorder.switchScene(command.scene)
+        if ('selection' in command) recorder.highlight(command.selection)
+        else recorder.switchScene(command.scene)
         return
       }
-      if (command === 'draw') {
+      if (command === 'draw' || command === 'smart') {
         show(null)
-        void recorder.toggleDrawing()
+        void recorder.toggleDrawing(command === 'smart')
       } else if (command === 'stop') {
         show(null)
         void recorder.stop()

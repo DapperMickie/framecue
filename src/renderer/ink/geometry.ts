@@ -1,3 +1,5 @@
+import { paintSmart } from './smart'
+import type { SelectionInfo } from '../../shared/selection'
 export type Tool = 'pen' | 'rectangle' | 'ellipse' | 'arrow' | 'text'
 export type Point = { x: number; y: number }
 interface Style {
@@ -5,6 +7,9 @@ interface Style {
   weight: number
 }
 export interface Stroke extends Style {
+  selection?: SelectionInfo
+  photo?: HTMLCanvasElement
+  caption?: string
   tool: Exclude<Tool, 'text'>
   points: Point[]
 }
@@ -121,6 +126,16 @@ export function paintLabel(ctx: CanvasRenderingContext2D, mark: Label) {
 export function paint(ctx: CanvasRenderingContext2D, mark: Mark) {
   if (mark.tool === 'text') return paintLabel(ctx, mark)
   const { width, height } = ctx.canvas
+  if (mark.selection)
+    return paintSmart(
+      ctx,
+      mark.selection,
+      mark.selection.effect,
+      mark.color,
+      mark.weight,
+      mark.photo,
+      mark.caption,
+    )
   const { points, tool } = mark
   const x = points[0].x * width
   const y = points[0].y * height

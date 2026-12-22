@@ -656,6 +656,10 @@ test('display drawing shortcut opens an isolated overlay and returns input befor
       }))
     const register = globalShortcut.register.bind(globalShortcut)
     globalShortcut.register = (key, press) => {
+      if (key === 'Control+Shift+F7') {
+        Object.assign(globalThis, { quickTestPress: press })
+        return true
+      }
       if (key !== 'Control+Shift+F9') return register(key, press)
       Object.assign(globalThis, { drawTestPress: press })
       return true
@@ -692,6 +696,17 @@ test('display drawing shortcut opens an isolated overlay and returns input befor
   await expect(button(overlay, 'Undo')).toBeEnabled()
   await overlay.keyboard.press('Escape')
   await expect.poll(passThrough).toBe(true)
+  await app.evaluate(() =>
+    (globalThis as typeof globalThis & { quickTestPress(): void }).quickTestPress(),
+  )
+  await expect(overlay.locator('.smart-picker')).toBeAttached()
+  await overlay.keyboard.down('Control')
+  await overlay.keyboard.down('Shift')
+  await overlay.mouse.move(340, 320)
+  await overlay.mouse.click(340, 320)
+  await overlay.keyboard.up('Shift')
+  await overlay.keyboard.up('Control')
+  await expect.poll(passThrough).toBe(true)
   await button(page, 'Draw on recording').click()
   await expect(button(overlay, 'Undo')).toBeEnabled()
   await overlay.keyboard.press('Control+z')
@@ -699,6 +714,8 @@ test('display drawing shortcut opens an isolated overlay and returns input befor
   await button(overlay, 'Stop recording').click()
   await expect(page.getByText('Saved on this computer')).toBeVisible()
   expect(overlay.isClosed()).toBe(true)
+  const [saved] = await page.evaluate(() => window.studio.list())
+  expect(saved.selections?.[0].effect).toBe('Box')
   expect((await page.evaluate(() => window.studio.info())).drawingShortcut).toBe('')
 })
 
@@ -1627,4 +1644,133 @@ test('automatic preview survives restart and respects a manual close', async ({ 
   await button(page, 'Close dialog').click()
   await page.reload()
   await expect(button(page, 'Preview source')).toBeVisible()
+})
+
+test('voice screenshots select, annotate, cancel and seek', async ({ studio }) => {
+  const { app, page } = studio
+  await setMini(page, false)
+  await button(page, 'Voice only').click()
+  await app.evaluate(({ globalShortcut, desktopCapturer, nativeImage, screen }) => {
+    const register = globalShortcut.register.bind(globalShortcut)
+    globalShortcut.register = (key, callback) => {
+      if (key !== 'Control+Shift+F9') return register(key, callback)
+      Object.assign(globalThis, { shotPress: callback })
+      return true
+    }
+    const display = screen.getPrimaryDisplay()
+    const { width, height } = display.bounds
+    desktopCapturer.getSources = async () => [
+      {
+        id: 'screen:1:0',
+        display_id: String(display.id),
+        name: 'Test screen',
+        appIcon: nativeImage.createEmpty(),
+        thumbnail: nativeImage.createFromBitmap(Buffer.alloc(width * height * 4, 255), {
+          width,
+          height,
+        }),
+      },
+    ]
+  })
+  await record(page)
+  async function startShot(shortcut = false) {
+    const opening = app.waitForEvent('window')
+    if (shortcut)
+      await app.evaluate(() => (globalThis as typeof globalThis & { shotPress: () => void }).shotPress())
+    else await button(page, 'Add screenshot').click()
+    const editor = await opening
+    await expect(editor.getByText(/Drag to select a screenshot/)).toBeVisible()
+    return editor
+  }
+  const cancel = await startShot()
+  await cancel.keyboard.down('Escape').catch((e) => {
+    if (!cancel.isClosed()) throw e
+  })
+  await expect.poll(() => cancel.isClosed()).toBe(true)
+  const editor = await startShot(true)
+  await editor.mouse.move(450, 400)
+  await editor.mouse.down()
+  await editor.mouse.move(100, 100)
+  await editor.mouse.up()
+  await button(editor, 'Arrow').click()
+  await editor.mouse.move(150, 160)
+  await editor.mouse.down()
+  await editor.mouse.move(350, 300)
+  await editor.mouse.up()
+  await button(editor, 'Save screenshot')
+    .click()
+    .catch((e) => {
+      if (!editor.isClosed()) throw e
+    })
+  await expect.poll(() => editor.isClosed()).toBe(true)
+  await holdView(page)
+  await button(page, 'Stop recording').click()
+  await button(page, 'Jump to screenshot 1').click({ timeout: 90000 })
+  const image = page.getByAltText('Screenshot 1')
+  await expect
+    .poll(() => image.evaluate((img: HTMLImageElement) => [img.naturalWidth, img.naturalHeight]))
+    .toEqual([350, 300])
+  const [clip] = await page.evaluate(() => window.studio.list())
+  const red = await app.evaluate(
+    ({ nativeImage }, path) => {
+      const data = nativeImage.createFromPath(path).toBitmap()
+      return data.some((value, i) => i % 4 === 2 && value > 220 && data[i - 1] < 120)
+    },
+    join(studio.dir, 'Local videos', `Framecue-${clip.id}-shot-0.png`),
+  )
+  expect(red).toBe(true)
+  expect(clip.screenshots).toHaveLength(1)
+  expect(clip.screenshots![0]).toBeGreaterThan(0)
+})
+
+test('Smart Select supports context capture and all seven highlight styles', async ({ studio }) => {
+  const { app, page } = studio
+  await setMini(page, false)
+  await button(page, 'Voice only').click()
+  await app.evaluate(({ desktopCapturer, nativeImage, screen }) => {
+    const {
+      bounds: { width, height },
+      id,
+    } = screen.getPrimaryDisplay()
+    const pixels = Buffer.alloc(width * height * 4, 255)
+    for (let y = 300; y < 400; y++)
+      for (let x = 350; x < 550; x++) pixels.writeUInt32LE(0xff133855, (y * width + x) * 4)
+    desktopCapturer.getSources = async () => [
+      {
+        id: 'screen:1:0',
+        display_id: String(id),
+        name: 'screen',
+        appIcon: nativeImage.createEmpty(),
+        thumbnail: nativeImage.createFromBitmap(pixels, { width, height }),
+      },
+    ]
+  })
+  await record(page)
+  const opening = app.waitForEvent('window')
+  await button(page, 'Add screenshot').click()
+  const editor = await opening
+  await editor.locator('.smart-picker').waitFor()
+  await editor.mouse.move(450, 350)
+  await editor.keyboard.down('Shift')
+  await editor.mouse.click(450, 350)
+  await editor.keyboard.up('Shift')
+  await expect(button(editor, 'Undo')).toBeEnabled()
+  await button(editor, 'Smart Select').click()
+  for (const style of ['Arrow', 'Spotlight', 'Zoom', 'Blur', 'Number', 'Label', 'Box']) {
+    await editor.getByLabel('Highlight style').selectOption(style)
+    if (style === 'Label') await editor.getByLabel('Highlight label').fill('Review')
+    await editor.mouse.click(450, 350)
+    await button(editor, 'Undo').click()
+  }
+  await button(editor, 'Save screenshot')
+    .click()
+    .catch((e) => {
+      if (!editor.isClosed()) throw e
+    })
+  await expect.poll(() => editor.isClosed()).toBe(true)
+  await button(page, 'Stop recording').click()
+  await button(page, 'Jump to screenshot 1').click({ timeout: 90000 })
+  const [clip] = await page.evaluate(() => window.studio.list())
+  expect(clip.selections).toMatchObject([{ effect: 'Box', ms: clip.screenshots![0] }])
+  expect(clip.selections![0].width).toBeLessThan(1)
 })

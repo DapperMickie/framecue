@@ -1,4 +1,5 @@
-import { BrowserWindow, screen } from 'electron'
+import { controls } from './accessibility'
+import { BrowserWindow, screen, desktopCapturer } from 'electron'
 import { join } from 'node:path'
 
 /** Ink goes onto the selected desktop itself. Never grant this transparent
@@ -22,7 +23,8 @@ export class DrawingOverlay {
       if (display.id === this.display) this.surface?.setBounds(display.bounds)
     })
   }
-  async toggle(id: number) {
+  async toggle(id: number, quick = false) {
+    if (this.editing && quick) return
     if (this.editing) return this.leave()
     if (this.opening) return
     const display = screen.getAllDisplays().find((item) => item.id === id)
@@ -62,6 +64,10 @@ export class DrawingOverlay {
         wc.setWindowOpenHandler(() => ({ action: 'deny' }))
         wc.on('will-navigate', (event) => event.preventDefault())
         wc.on('will-attach-webview', (event) => event.preventDefault())
+        wc.ipc.on('ink:selection', (_, selection) => {
+          if (win === this.surface && this.editing)
+            this.studio.webContents.send('studio-command', { selection })
+        })
         wc.ipc.on('ink:done', () => {
           if (win === this.surface) this.leave()
         })
@@ -93,9 +99,20 @@ export class DrawingOverlay {
       const win = this.surface
       this.restoreStudio = this.studio.isVisible() && !this.studio.isMinimized()
       if (this.restoreStudio) this.studio.hide()
+      const [targets, sources] = await Promise.all([
+        controls(display),
+        desktopCapturer
+          .getSources({
+            types: ['screen'],
+            thumbnailSize: { width: display.bounds.width, height: display.bounds.height },
+          })
+          .catch(() => []),
+      ])
+      if (win !== this.surface || !this.editing) return
+      const photo = sources.find((s) => s.display_id === String(id))?.thumbnail.toDataURL()
       win.setIgnoreMouseEvents(false)
       win.setFocusable(true)
-      win.webContents.send('ink:editing', true)
+      win.webContents.send('ink:editing', true, photo, targets, quick)
       win.show()
       win.focus()
     } catch (error) {
