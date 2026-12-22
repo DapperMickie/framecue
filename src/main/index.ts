@@ -287,6 +287,7 @@ async function start() {
     directory,
     shortcut: hotkeys.shortcut,
     voiceShortcut: hotkeys.voiceShortcut,
+    blockedVoiceShortcut: hotkeys.blockedVoiceShortcut,
     drawingShortcut: hotkeys.drawingShortcut,
     sceneKeys: hotkeys.sceneShortcuts,
     agentEnabled: agent.enabled,

@@ -57,6 +57,7 @@ export interface StudioInfo {
   directory: string
   shortcut: string
   voiceShortcut: string
+  blockedVoiceShortcut?: string
   drawingShortcut: string
   sceneKeys: string[]
   agentEnabled: boolean

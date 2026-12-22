@@ -16,6 +16,8 @@ const preferences = () => join(app.getPath('userData'), 'controls.json')
 export class Hotkeys {
   private key = ''
   private voiceKey = ''
+  private preferredKey = ''
+  private preferredVoice = ''
   private speaking = false
   private tray?: Tray
   private recorded = false
@@ -38,6 +40,9 @@ export class Hotkeys {
   }
   get voiceShortcut() {
     return this.voiceKey
+  }
+  get blockedVoiceShortcut() {
+    return this.voiceKey ? '' : this.preferredVoice
   }
   get drawingShortcut() {
     return this.drawKey
@@ -75,6 +80,8 @@ export class Hotkeys {
     } catch {
       /* Linux desktops may not implement a tray. Keep normal close behavior there. */
     }
+    this.preferredKey = desired
+    this.preferredVoice = desiredVoice
     this.bind(desired)
     if (desiredVoice && desiredVoice !== desired) this.bind(desiredVoice, true)
     this.refresh()
@@ -207,7 +214,7 @@ export class Hotkeys {
   private async persist() {
     await writeFile(
       preferences(),
-      JSON.stringify({ key: this.key, voiceKey: this.voiceKey, keepRunning: this.stay }),
+      JSON.stringify({ key: this.preferredKey, voiceKey: this.preferredVoice, keepRunning: this.stay }),
       {
         mode: 0o600,
       },
@@ -218,9 +225,12 @@ export class Hotkeys {
     if (
       this.recorded ||
       (!(voice && key === '') && !shortcutChoices.includes(key)) ||
+      (key && key === (voice ? this.preferredKey : this.preferredVoice)) ||
       !this.bind(key, voice)
     )
       throw new Error('That shortcut is unavailable. Try a different combination.')
+    if (voice) this.preferredVoice = key
+    else this.preferredKey = key
     this.refresh()
     await this.persist()
     return voice ? this.voiceKey : this.key

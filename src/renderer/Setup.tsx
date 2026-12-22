@@ -350,19 +350,29 @@ export function Settings({
           <div className="setting-row">
             <div className="grow">
               <label htmlFor="voice-shortcut">Voice note shortcut</label>
-              <small>Press once for the microphone only. Press again to save and choose a thread.</small>
+              <small>
+                {info.blockedVoiceShortcut
+                  ? 'Release the shortcut in the other app and select it again, or choose another shortcut.'
+                  : 'Press once for the microphone only. Press again to save and choose a thread.'}
+              </small>
             </div>
             <Select
               id="voice-shortcut"
-              value={info.voiceShortcut}
+              value={info.blockedVoiceShortcut ? 'blocked' : info.voiceShortcut}
               onChange={(event) => {
                 setError('')
                 void window.studio
                   .voiceShortcut(event.target.value)
-                  .then((voiceShortcut) => update({ voiceShortcut }))
+                  .then((voiceShortcut) => update({ voiceShortcut, blockedVoiceShortcut: '' }))
                   .catch((error) => setError(messageOf(error)))
               }}
             >
+              {info.blockedVoiceShortcut && (
+                <option disabled value="blocked">
+                  {shortcutParts(info.blockedVoiceShortcut, info.platform === 'darwin').join(' + ')}{' '}
+                  unavailable
+                </option>
+              )}
               <option value="">Off</option>
               {shortcutChoices.map((key) => (
                 <option key={key} value={key} disabled={key === info.shortcut}>

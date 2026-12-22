@@ -1800,3 +1800,31 @@ test('mini controls explain a missing Stop shortcut and still stop by button', a
   await button(page, 'Stop recording').click()
   await expect(button(page, 'Play audio')).toBeVisible()
 })
+
+test('saving tray preferences preserves requested shortcuts even when another app owns them', async ({
+  studio: { app, page },
+}) => {
+  const info = await page.evaluate(() => window.studio.info())
+  await button(page, 'Settings').click()
+  const voice = page.getByLabel('Voice note shortcut')
+  if (!info.voiceShortcut) {
+    await expect(voice).toHaveValue('blocked')
+    await expect(voice.locator('option:checked')).toContainText('F10 unavailable')
+  }
+  if (!info.tray) return
+  await page.evaluate(() => window.studio.keepRunning(false))
+  const preferences = join(await app.evaluate(({ app }) => app.getPath('userData')), 'controls.json')
+  const saved = async () => JSON.parse(await readFile(preferences, 'utf8'))
+  expect(await saved()).toMatchObject({ key: 'Control+Shift+F8', voiceKey: 'Control+Shift+F10' })
+  if (!info.voiceShortcut) {
+    // Simulate the other app releasing F10 without touching its global shortcut.
+    await app.evaluate(({ globalShortcut }) => {
+      globalShortcut.register = (key) => key === 'Control+Shift+F10'
+    })
+    await voice.selectOption('Control+Shift+F10')
+    await expect(voice).toHaveValue('Control+Shift+F10')
+  }
+  await voice.selectOption('')
+  await expect.poll(async () => (await saved()).voiceKey).toBe('')
+  await expect(voice).toHaveValue('')
+})
