@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import type { Display } from 'electron'
+import { screen, type Display } from 'electron'
 import { cleanTarget, type Target } from '../shared/selection'
 
 // Limit collection to visible controls of the active window. Never query
@@ -56,7 +56,8 @@ const windows = String.raw`
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient
 $walker=[Windows.Automation.TreeWalker]::ControlViewWalker
-$root=[Windows.Automation.AutomationElement]::FocusedElement
+$focused=[Windows.Automation.AutomationElement]::FocusedElement
+$root=$focused
 while($root){
  $parent=$walker.GetParent($root)
  if(!$parent -or $parent.Equals([Windows.Automation.AutomationElement]::RootElement)){break}
@@ -84,6 +85,16 @@ function Visit($el,$depth){
  }
 }
 Visit $root 0
+# Legacy WinForms providers can expose a focused HWND but no children.
+# Preserve its bounds without reading a name or walking another subtree.
+if($list.Count -le 1 -and $focused -and !$focused.Equals($root)){
+ $c=$focused.Current
+ $r=$c.BoundingRectangle
+ if($c.ProcessId -eq $root.Current.ProcessId -and !$c.IsOffscreen -and !$c.IsPassword -and
+    $c.ControlType.ProgrammaticName -eq "ControlType.Pane" -and $r.Width -gt 5 -and $r.Height -gt 5){
+  [void]$list.Add(@($r.X,$r.Y,$r.Width,$r.Height,$app,"Pane",""))
+ }
+}
 ConvertTo-Json -InputObject $list -Compress
 `
 const mac = String.raw`
@@ -122,8 +133,11 @@ export function controls(display: Display): Promise<Target[]> {
     execFile(file, args, { windowsHide: true, timeout: 1200, maxBuffer: 256000 }, (err, stdout) => {
       if (err) return resolve([])
       try {
-        const b = display.bounds,
-          s = process.platform === 'darwin' ? 1 : display.scaleFactor
+        // UI Automation reports physical pixels. A secondary display's origin
+        // depends on its neighbours and cannot be scaled by its own DPI.
+        const b =
+          process.platform === 'win32' ? screen.dipToScreenRect(null, display.bounds) : display.bounds
+        const s = process.platform === 'linux' ? display.scaleFactor : 1
         const rows: unknown[][] = JSON.parse(stdout)
         resolve(
           rows.flatMap(([x, y, w, h, app, role, name]) => {

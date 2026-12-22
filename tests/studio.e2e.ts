@@ -1755,6 +1755,13 @@ test('Smart Select supports context capture and all seven highlight styles', asy
   const editor = await opening
   await editor.locator('.smart-picker').waitFor()
   await editor.mouse.move(450, 350)
+  const outline = editor.locator('div[style*="outline"]')
+  const width = () => outline.evaluate((el) => el.getBoundingClientRect().width)
+  const initial = await width()
+  await editor.mouse.wheel(0, 120)
+  await expect.poll(width).toBeGreaterThan(initial)
+  await editor.mouse.wheel(0, -120)
+  await expect.poll(width).toBe(initial)
   await editor.keyboard.down('Shift')
   await editor.mouse.click(450, 350)
   await editor.keyboard.up('Shift')
