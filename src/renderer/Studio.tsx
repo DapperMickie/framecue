@@ -445,17 +445,23 @@ export function Mini({ rec, info }: { rec: Recorder; info: StudioInfo }) {
         </button>
       </div>
       <div className="mini-shortcuts">
-        {stop && (
+        {stop ? (
           <div>
             Stop <Shortcut shortcut={stop} mac={mac} />
           </div>
+        ) : (
+          <span title="Choose an available shortcut in Settings after recording">
+            {rec.voiceOnly ? 'No Stop shortcut' : 'Stop shortcut unavailable'}
+          </span>
         )}
         {draw && (
           <div>
             {rec.voiceOnly ? 'Screenshot' : 'Draw'} <Shortcut shortcut={draw} mac={mac} />
           </div>
         )}
-        {!stop && !draw && <span>No active shortcuts</span>}
+        {!draw && (rec.voiceOnly || rec.preview?.drawing) && (
+          <span>{rec.voiceOnly ? 'Screenshot' : 'Draw'} shortcut unavailable</span>
+        )}
       </div>
       {!rec.voiceOnly && rec.advanced && rec.configured && (
         <>
